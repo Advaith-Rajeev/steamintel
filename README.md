@@ -51,31 +51,28 @@ The CSVs are a September 2025 snapshot. `updater.py` then adds what the CSVs lac
 ### 1. Prerequisites
 
 - Python 3.10+
-- PostgreSQL 14+, with a **UTF8** database (non-English game names fail otherwise):
-  ```bash
-  createdb -E UTF8 -T template0 --locale=C steamintel
-  ```
-- A Gemini API key from Google AI Studio (free)
+- PostgreSQL 14+ (from postgresql.org; remember the password you pick during install)
+- A Gemini API key from Google AI Studio (free), unless you were given a `.env` with one
+- A Steam Web API key (https://steamcommunity.com/dev/apikey) if users should be able to link their Steam account. Without it, chat still works; account linking doesn't.
 - Chrome or Edge, to open SteamIntel in its own app window (any browser works in a tab)
 - Node.js 22.12+ **only if you change the frontend**: the built app is already in `frontend/dist`
-- A Steam Web API key (https://steamcommunity.com/dev/apikey), so users can link their Steam account for recommendations. Without it, chat still works; account linking doesn't.
 
 ### 2. Install and configure
 
 ```bash
-python init.py --setup-only     # creates .venv, installs requirements.txt, copies .env.example to .env
+python init.py --setup-only
 ```
 
-Fill in `.env` (**never commit it**; it's git-ignored):
+This creates `.venv`, installs `requirements.txt`, and runs a short **setup wizard**. It asks only for what `.env`
+doesn't already have, tests each answer, and saves it:
 
-```
-GEMINI_API_KEY=                 # required
-DATABASE_URL=postgresql://postgres@localhost:5432/steamintel
-STEAM_API_KEY=                  # for linking Steam accounts, see above
-STEAM_ID=                       # optional: your SteamID64, only used by the terminal chat (python tool.py)
-GEMINI_MODEL=gemini-3.5-flash-lite
-PGDATA=                         # optional, for the nightly updater to start Postgres itself
-```
+- the Gemini key, and optionally the Steam key (each checked with a quick call);
+- your PostgreSQL login (user, password, host, port). It then creates the `steamintel` database (UTF8) if it
+  doesn't exist, and notes Postgres's data folder (`PGDATA`) so `start.py` can start the server for you.
+
+**Given a filled-in `.env`?** Put it in the project folder first; the wizard then just confirms everything works.
+`.env` is git-ignored: **never commit it**, it holds your keys. Run the wizard again any time with
+`python init.py --setup-only`; to change an answer, delete that line from `.env` first.
 
 ### 3. Get the database
 

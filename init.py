@@ -136,6 +136,166 @@ def _save_env(key, value):
     return True
 
 
+def _set_env(key, value):
+    # set a setting in .env, replacing its line if there is one (the wizard's answers)
+    env = ROOT / ".env"
+    lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
+    for i, line in enumerate(lines):
+        if line.split("=", 1)[0].strip() == key:
+            lines[i] = f"{key}={value}"
+            break
+    else:
+        lines.append(f"{key}={value}")
+    env.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.environ[key] = value
+
+
+def _ask(question, default=""):
+    answer = input(f"  {question}" + (f" [{default}]" if default else "") + ": ").strip()
+    return answer or default
+
+
+def _ask_secret(question):
+    import getpass
+    return getpass.getpass(f"  {question} (typing is hidden; paste and press Enter): ").strip()
+
+
+def _check_gemini_key(key):
+    try:
+        from google import genai
+        client = genai.Client(api_key=key)  # keep a reference: the listing needs the client still open
+        next(iter(client.models.list(config={"page_size": 1})))
+        return None
+    except Exception as exc:
+        return str(exc).splitlines()[0][:160]
+
+
+def _check_steam_key(key):
+    import requests
+    try:
+        resp = requests.get("https://api.steampowered.com/ISteamWebAPIUtil/GetSupportedAPIList/v1/",
+                            params={"key": key}, timeout=10)
+        return None if resp.ok else f"Steam answered HTTP {resp.status_code}"
+    except requests.RequestException as exc:
+        return f"couldn't reach Steam ({type(exc).__name__})"
+
+
+def _connect_message(exc):
+    # psycopg2's errors are long; turn the common ones into a next step
+    text = str(exc)
+    if "password authentication failed" in text:
+        return "the password was rejected."
+    if "does not exist" in text and "role" in text:
+        return "that PostgreSQL user doesn't exist."
+    if "Connection refused" in text or "could not connect" in text or "timeout" in text.lower():
+        return "nothing answered there. Is PostgreSQL running, and on that port?"
+    return text.strip().splitlines()[0]
+
+
+def setup_wizard():
+    """Ask for whatever .env is missing, test each answer, and save it. Anything that already works
+    is left alone, so with a filled-in .env (e.g. the one shipped to graders) it asks nothing."""
+    import getpass
+    import psycopg2
+    from dotenv import load_dotenv
+
+    load_dotenv(ROOT / ".env", override=True)
+    interactive = sys.stdin.isatty()
+    print("\nSteamIntel setup", flush=True)
+
+    # 1. Gemini (required): the AI that answers questions
+    key = os.getenv("GEMINI_API_KEY", "")
+    if not key and interactive:
+        print("  The chat needs a Gemini API key (free): https://aistudio.google.com/apikey")
+        key = _ask_secret("Gemini API key")
+    if key:
+        problem = _check_gemini_key(key)
+        print(f"  Gemini key: {'OK' if not problem else 'saved, but it did not work: ' + problem}")
+        _set_env("GEMINI_API_KEY", key)
+    else:
+        print("  Gemini key: missing. Add GEMINI_API_KEY to .env before starting the app.")
+
+    # 2. Steam (optional): lets users link their Steam account for library-based recommendations
+    key = os.getenv("STEAM_API_KEY", "")
+    if not key and interactive:
+        print("  Optional: a Steam Web API key lets users link their Steam account "
+              "(https://steamcommunity.com/dev/apikey). Press Enter to skip.")
+        key = _ask_secret("Steam Web API key")
+    if key:
+        problem = _check_steam_key(key)
+        print(f"  Steam key: {'OK' if not problem else 'saved, but it did not work: ' + problem}")
+        _set_env("STEAM_API_KEY", key)
+    else:
+        print("  Steam key: skipped. Everything works except linking a Steam account.")
+
+    # 3. PostgreSQL: find a working login, then make sure the steamintel database exists
+    url = os.getenv("DATABASE_URL", "")
+    for attempt in range(2):
+        try:
+            psycopg2.connect(url, connect_timeout=5).close()
+            print("  Database: connected.")
+            return 0
+        except psycopg2.Error as exc:
+            # PostgreSQL may just be stopped: start it if .env says where its data folder is
+            if attempt or not os.getenv("PGDATA") or "Connection refused" not in str(exc):
+                break
+            print("  Starting PostgreSQL...", flush=True)
+            (ROOT / "logs").mkdir(exist_ok=True)
+            try:
+                subprocess.run([_pg_tool("pg_ctl"), "-D", os.getenv("PGDATA"), "-l", str(ROOT / "logs" / "postgres.log"),
+                                "-w", "start"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                break
+    if not interactive:
+        print("  Database: can't connect with DATABASE_URL in .env. Fix it, or run this in a terminal to be asked.")
+        return 1
+
+    print("  Now the PostgreSQL login (what you chose when installing PostgreSQL). Press Enter to keep a default.")
+    default_user = "postgres"
+    for attempt in range(3):
+        user = _ask("PostgreSQL user", default_user)
+        password = getpass.getpass("  Password (blank if none; typing is hidden): ")
+        host = _ask("Host", "localhost")
+        port = _ask("Port", "5432")
+        name = "steamintel"
+        login = quote(user, safe="") + (":" + quote(password, safe="") if password else "")
+        server_url = f"postgresql://{login}@{host}:{port}"
+        try:
+            conn = psycopg2.connect(server_url + "/postgres", connect_timeout=5)
+            break
+        except psycopg2.Error as exc:
+            print(f"  Couldn't log in: {_connect_message(exc)}")
+            default_user = user
+    else:
+        print("  Giving up for now. Run `python init.py --setup-only` again once PostgreSQL is running.")
+        return 1
+
+    conn.autocommit = True  # CREATE DATABASE can't run inside a transaction
+    with conn.cursor() as cur:
+        cur.execute("SELECT pg_encoding_to_char(encoding) FROM pg_database WHERE datname = %s", (name,))
+        row = cur.fetchone()
+        if row is None:
+            # UTF8 so non-English game names fit; locale C so it works the same on every OS
+            cur.execute(f'CREATE DATABASE "{name}" ENCODING \'UTF8\' TEMPLATE template0 LC_COLLATE \'C\' LC_CTYPE \'C\'')
+            print(f"  Created the '{name}' database.")
+        elif row[0] != "UTF8":
+            print(f"  Warning: the existing '{name}' database is {row[0]}, not UTF8. Non-English game names will fail; "
+                  "drop it and run this again to recreate it.")
+        else:
+            print(f"  Using the existing '{name}' database.")
+        if not os.getenv("PGDATA"):
+            try:  # lets start.py start PostgreSQL by itself; only a superuser may read this
+                cur.execute("SHOW data_directory")
+                _set_env("PGDATA", cur.fetchone()[0].replace("\\", "/"))
+            except psycopg2.Error:
+                pass
+    conn.close()
+    _set_env("DATABASE_URL", f"{server_url}/{name}")
+    print("  Database: connected and saved to .env.")
+    return 0
+
+
 def normalize_genres(conn):
     from data_import_script import canonical_genre, load_genre_aliases
 
@@ -250,8 +410,11 @@ def main():
     parser.add_argument("--restore", nargs="?", const=SNAPSHOT_URL, default=None, metavar="FILE_OR_URL",
                         help="Load the ready-made database instead of the CSVs (default: the GitHub release)")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--wizard", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.data_dir = args.data_dir.resolve()
+    if args.wizard:
+        return setup_wizard()
     if args.worker:
         initialize(args)
         return 0
@@ -267,9 +430,12 @@ def main():
         subprocess.run([str(python), "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")], check=True)
     if not (ROOT / ".env").exists():
         shutil.copyfile(ROOT / ".env.example", ROOT / ".env")
-        print("Created .env. Configure DATABASE_URL before importing. The database must already exist.", flush=True)
+    # the setup wizard: asks for the keys and the PostgreSQL login if .env doesn't have working ones yet
+    wizard = subprocess.run([str(python), str(ROOT / "init.py"), "--wizard"], cwd=ROOT).returncode
+    if wizard:
+        return wizard
     if args.setup_only:
-        print("Setup complete. Next: python init.py --restore   (or --data-dir path/to/steam_dataset_2025_csv)")
+        print("\nSetup complete. Next: python init.py --restore   (then python start.py)")
         return 0
     return subprocess.run([str(python), str(ROOT / "init.py"), "--worker", "--data-dir", str(args.data_dir),
                            *(["--reload"] if args.reload else []),
