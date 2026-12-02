@@ -1,5 +1,6 @@
 # Dataset files (~1 GB from Zenodo): keep them local, never commit
 data/
+logs/
 *.csv
 *.zip
 
