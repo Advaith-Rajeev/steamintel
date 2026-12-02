@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import json
 import html
@@ -209,6 +210,12 @@ def main():
             conn.commit()
     except Exception as e:
         print(f"Error resetting sequences: {e}")
+
+    # CHANGED: also load a few written reviews per game (player_review).
+    # Why: the review table only has scores; these let the agent answer "what do players say about X?".
+    print("Loading review excerpts...")
+    subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "load_reviews.py"), str(DATA_DIR)],
+                   check=True)
 
     print("Data import complete!")
 

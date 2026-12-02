@@ -33,6 +33,15 @@ include them, so we get them from Steam.
 **Built:** it's called `game`, as in the rest of the proposal.
 **Why:** the dataset's "applications" include DLC, demos and software. We only keep games.
 
+### Written player reviews, not just scores
+**Planned:** reviews were only a score and a count.
+**Built:** we kept those, and added a `player_review` table with a few written reviews per game: up
+to 3 positive and 2 negative English reviews that other players voted most helpful. About 147,000 of
+them cover 59,000 games.
+**Why:** users ask "what do players say about this game?", and a score can't answer that. The text
+comes from the dataset's review sample (up to September 2025), because Steam doesn't let programs
+download review text anymore. The AI says so when it quotes them, and links the game's live reviews.
+
 ### One extra table for bookkeeping
 **Built:** a table called `game_refresh` records when each game was last updated from Steam, and
 whether it's still for sale.
@@ -83,7 +92,7 @@ they like ("games like Minecraft").
 
 ### The database ships ready-made
 **Planned:** each person loads the dataset themselves.
-**Built:** one command downloads the finished database (about 23 MB) and loads it in about a minute.
+**Built:** one command downloads the finished database (about 50 MB) and loads it in about a minute.
 Building it from scratch, with the dataset plus Steam, takes over 30 minutes, mostly because Steam
 limits how fast it can be asked.
 

@@ -67,6 +67,10 @@ Notes about the data:
   Each of those tables stores its label in a column called name.
 For recommendations from the user's library, use find_reccomendations; to explain why, use
 get_user_profile. For "games like X", use find_similar_games.
+For what players think of a game ("what do people say about X", "is X worth it", "what do people
+complain about"), use get_reviews: summarize the common points in your own words, quote at most a short
+phrase or two, give the overall score, say the excerpts are a sample from up to September 2025, and
+link all_reviews_url for the latest reviews. Never make up review content.
 Answer what Steam's own store search can't: comparisons, rankings, averages, trends and analysis
 across the catalog. Don't invent games or numbers: everything you state should come from a tool result.
 Write only SELECT queries. Answer concisely and show the numbers you used."""
@@ -305,22 +309,60 @@ def find_similar_games(game_name: str, limit: int = 10, max_price_usd: Optional[
         min_reviews: skip games with fewer reviews than this.
         on_sale_only: only games discounted right now.
     """
+    found = _find_game(game_name)
+    if not found:
+        return f"'{game_name}' isn't in the Steam catalog (it may not be sold on Steam)."
+    rows = recommender.similar_to(_query, found["app_id"], limit=min(int(limit), MAX_ROWS),
+                                  min_reviews=int(min_reviews), on_sale_only=bool(on_sale_only),
+                                  max_price_usd=None if max_price_usd is None else float(max_price_usd))
+    return _to_json({"matched_game": found, "similar": rows})
+
+
+def _find_game(game_name):
     # the best-known game with that name: exact match first, then the most-reviewed partial match
     found = _query("""
         SELECT g.app_id, g.name FROM game g LEFT JOIN review r ON r.app_id = g.app_id
         WHERE g.name ILIKE %(like)s
         ORDER BY lower(g.name) = lower(%(name)s) DESC, r.total_reviews DESC NULLS LAST LIMIT 1
     """, {"name": game_name.strip(), "like": f"%{game_name.strip()}%"})
+    return found[0] if found else None
+
+
+def get_reviews(game_name: str, sentiment: str = "both", limit: int = 5) -> str:
+    """Get written player reviews of a game, to answer "what do players say / like / complain about?".
+    Returns the game's overall score and review count from Steam, plus excerpts: the English reviews
+    other players voted most helpful (up to 3 positive and 2 negative per game), each with whether it
+    recommends the game, helpful votes, the reviewer's playtime and the date.
+    The excerpts are a sample collected up to September 2025, not every review and not the newest.
+
+    Args:
+        game_name: the game, e.g. "Stardew Valley".
+        sentiment: "positive", "negative" or "both".
+        limit: how many excerpts to return (max 5).
+    """
+    found = _find_game(game_name)
     if not found:
         return f"'{game_name}' isn't in the Steam catalog (it may not be sold on Steam)."
-    rows = recommender.similar_to(_query, found[0]["app_id"], limit=min(int(limit), MAX_ROWS),
-                                  min_reviews=int(min_reviews), on_sale_only=bool(on_sale_only),
-                                  max_price_usd=None if max_price_usd is None else float(max_price_usd))
-    return _to_json({"matched_game": found[0], "similar": rows})
+    app_id = found["app_id"]
+    want = {"positive": [True], "negative": [False]}.get(str(sentiment).lower(), [True, False])
+    summary = _query("SELECT review_score_pct, total_reviews FROM review WHERE app_id = %s", (app_id,))
+    excerpts = _query("""
+        SELECT voted_up AS recommends, helpful_votes, playtime_hours, posted_on, review_text
+        FROM player_review WHERE app_id = %s AND voted_up = ANY(%s)
+        ORDER BY voted_up DESC, helpful_votes DESC LIMIT %s
+    """, (app_id, want, max(1, min(int(limit), 5))))
+    return _to_json({
+        "game": found,
+        "overall": summary[0] if summary else None,
+        "excerpts": excerpts,
+        "note": ("No written reviews stored for this game." if not excerpts else
+                 "Sample of the most helpful English reviews, collected up to September 2025."),
+        "all_reviews_url": f"https://store.steampowered.com/app/{app_id}/#app_reviews_hash",
+    })
 
 
 TOOLS = [get_database_schema, execute_sql, fetch_cache, get_metadata, get_userLib, get_user_profile,
-         find_reccomendations, find_similar_games]
+         find_reccomendations, find_similar_games, get_reviews]
 TOOL_FUNCTIONS = {f.__name__: f for f in TOOLS}
 
 

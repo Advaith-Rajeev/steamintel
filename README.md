@@ -22,7 +22,7 @@ One owner per file so edits don't collide. If you need a change in someone else'
 | File | Owner | Purpose |
 |---|---|---|
 | `schema.sql` | TODO | ER-to-relational DDL (tables, keys, constraints) |
-| `init.py`, `data_import_script.py`, `genre_aliases.json` | Team | Build the database from the Zenodo CSVs and clean names |
+| `init.py`, `data_import_script.py`, `genre_aliases.json`, `load_reviews.py` | Team | Build the database from the Zenodo CSVs and clean names |
 | `queries.sql` | AJ | Demo SQL queries (SELECT, INSERT, UPDATE, DELETE) |
 | `tool.py`, `recommender.py`, `steam_local.py` | Alvin | LLM agent, its tools, recommendations, local Steam library |
 | `api.py` | Alvin | Web API the frontend calls ([docs/API.md](docs/API.md)) |
@@ -83,7 +83,7 @@ PGDATA=                         # optional, for the nightly updater to start Pos
 python init.py --restore
 ```
 
-Downloads the finished database (about 23 MB) from the repo's latest GitHub release and loads it: 215,000+ games with current prices, real review totals, Steam Deck status, user tags and games released up to December 2026. `--restore path/to/steamintel_snapshot.dump` uses a file you already have.
+Downloads the finished database (about 50 MB) from the repo's latest GitHub release and loads it: 215,000+ games with current prices, real review totals, Steam Deck status, user tags, games released up to December 2026, and written review excerpts. `--restore path/to/steamintel_snapshot.dump` uses a file you already have.
 
 **Or build it yourself from the dataset (30+ minutes):**
 
@@ -150,6 +150,7 @@ The ER diagram is in `report/`. How the built project differs from the proposal:
 | `get_user_profile()` | The user's taste profile: genres/tags they play most (weighted 0-1), cached |
 | `find_reccomendations(limit, max_price_usd, min_reviews)` | Unowned games ranked by profile match × review score × review count |
 | `find_similar_games(game_name, ...)` | Games sharing the most user tags with a named game; works without a linked account |
+| `get_reviews(game_name, sentiment, limit)` | The game's overall score plus written review excerpts (most helpful, from a 2025 sample), for "what do players say about X?" |
 
 In the web app, the library tools use the Steam account the user linked, and nothing if they haven't; each user only ever sees their own. The terminal chat uses `STEAM_ID` from `.env`.
 
