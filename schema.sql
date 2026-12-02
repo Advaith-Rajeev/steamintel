@@ -2,6 +2,7 @@
 -- Run on an empty database:  psql -d steamintel -f schema.sql
 
 -- Drop in dependency order so this file can be re-run to reset the schema.
+DROP TABLE IF EXISTS player_review  CASCADE;
 DROP TABLE IF EXISTS game_refresh   CASCADE;
 DROP TABLE IF EXISTS game_tag       CASCADE;
 DROP TABLE IF EXISTS game_genre     CASCADE;
@@ -60,6 +61,20 @@ CREATE TABLE review (
     total_reviews     INTEGER NOT NULL DEFAULT 0 CHECK (total_reviews >= 0)
 );
 
+-- A few written player reviews per game, so the agent can answer "what do players say about X?".
+-- review above is the score summary; these are excerpts: up to 3 positive and 2 negative English
+-- reviews per game, the ones other players voted most helpful, from the dataset's review sample
+-- (collected up to September 2025). Loaded by load_reviews.py.
+CREATE TABLE player_review (
+    recommendation_id  TEXT PRIMARY KEY,                     -- Steam's review ID
+    app_id             INTEGER NOT NULL REFERENCES game(app_id) ON DELETE CASCADE,
+    voted_up           BOOLEAN NOT NULL,                     -- true = recommends the game
+    review_text        TEXT NOT NULL,                        -- trimmed to about 1,000 characters
+    helpful_votes      INTEGER NOT NULL DEFAULT 0,
+    playtime_hours     NUMERIC(8,1),                         -- the reviewer's playtime when they wrote it
+    posted_on          DATE
+);
+
 -- ---------------------------------------------------------------
 -- Junction tables for the many-to-many relationships
 -- ---------------------------------------------------------------
@@ -96,9 +111,10 @@ CREATE TABLE game_tag (
 -- ---------------------------------------------------------------
 
 CREATE TABLE game_refresh (
-    app_id        INTEGER PRIMARY KEY REFERENCES game(app_id) ON DELETE CASCADE,
-    refreshed_at  TIMESTAMPTZ NOT NULL,
-    store_status  SMALLINT
+    app_id            INTEGER PRIMARY KEY REFERENCES game(app_id) ON DELETE CASCADE,
+    refreshed_at      TIMESTAMPTZ NOT NULL,
+    store_status      SMALLINT,
+    tags_refreshed_at TIMESTAMPTZ   -- tags change slowly, so they're refreshed weekly, not every run
 );
 
 -- ---------------------------------------------------------------
@@ -116,6 +132,7 @@ CREATE INDEX idx_game_tag_tag        ON game_tag (tag_id);
 CREATE INDEX idx_game_price          ON game (price_usd);
 CREATE INDEX idx_game_release_date   ON game (release_date);
 CREATE INDEX idx_review_score        ON review (review_score_pct);
+CREATE INDEX idx_player_review_game  ON player_review (app_id);
 
 -- ---------------------------------------------------------------
 -- Loading notes
