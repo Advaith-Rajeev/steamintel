@@ -122,7 +122,7 @@ def _suggestion_data():
         SELECT t.name FROM tag t JOIN game_tag gt ON gt.tag_id = t.tag_id
         JOIN review r ON r.app_id = gt.app_id AND r.total_reviews >= 1000
         -- leave out tags too generic to be interesting, and content warnings (they're tags on Steam too)
-        WHERE t.name NOT IN ('Singleplayer', 'Multiplayer', 'Indie', 'Action', 'Adventure', 'Casual', '2D', '3D',
+        WHERE t.name NOT IN ('Singleplayer', 'Multiplayer', 'Indie', 'Action', 'Adventure', 'Casual', '2D', '3D', 'Free to Play',
                              'Sexual Content', 'Nudity', 'NSFW', 'Hentai', 'Mature', 'Gore', 'Violent', 'Blood')
         GROUP BY t.name ORDER BY COUNT(*) DESC LIMIT 40""", limit=None)]
     on_sale = [r["name"] for r in _rows("""
@@ -257,3 +257,13 @@ def stats():
                (SELECT COUNT(*) FROM tag) AS tags,
                (SELECT MAX(refreshed_at) FROM game_refresh) AS last_refreshed
     """)[0]
+
+
+# ---------------------------------------------------------------- the app itself
+
+# Serve the built frontend (frontend/dist, made by `npm run build`) from this same server, so the whole app
+# is one address (http://localhost:8000) and running it needs no Node. Mounted last, so /api/* and /docs win.
+_DIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend", "dist")
+if os.path.isfile(os.path.join(_DIST, "index.html")):
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/", StaticFiles(directory=_DIST, html=True), name="app")

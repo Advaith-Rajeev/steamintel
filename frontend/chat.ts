@@ -431,6 +431,10 @@ el('ask').onsubmit = event => { event.preventDefault(); void submit(prompt.value
 prompt.oninput = controls;
 reset.onclick = () => { if (!busy) void startNew(currentMode()); };
 
+// lets Chrome and Edge offer "Install SteamIntel" (its own app window). Only in the built app: the dev server
+// reloads too often for a service worker to be useful
+if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => {});
+
 account = (() => { try { return JSON.parse(localStorage.getItem(ACCOUNT_KEY) ?? 'null') as Account | null; } catch { return null; } })();
 renderAccount();
 showWelcome();
