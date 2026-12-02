@@ -2,6 +2,7 @@
 -- Run on an empty database:  psql -d steamintel -f schema.sql
 
 -- Drop in dependency order so this file can be re-run to reset the schema.
+DROP TABLE IF EXISTS game_refresh   CASCADE;
 DROP TABLE IF EXISTS game_tag       CASCADE;
 DROP TABLE IF EXISTS game_genre     CASCADE;
 DROP TABLE IF EXISTS game_publisher CASCADE;
@@ -85,6 +86,19 @@ CREATE TABLE game_tag (
     app_id  INTEGER NOT NULL REFERENCES game(app_id) ON DELETE CASCADE,
     tag_id  INTEGER NOT NULL REFERENCES tag(tag_id)  ON DELETE CASCADE,
     PRIMARY KEY (app_id, tag_id)
+);
+
+-- ---------------------------------------------------------------
+-- Bookkeeping for updater.py (not part of the ER design): when each game's
+-- price, review totals and Steam Deck status were last refreshed from the
+-- Steam API, and Steam's status code for it (1 = live on the store).
+-- ON DELETE CASCADE also means reloading the data clears these timestamps.
+-- ---------------------------------------------------------------
+
+CREATE TABLE game_refresh (
+    app_id        INTEGER PRIMARY KEY REFERENCES game(app_id) ON DELETE CASCADE,
+    refreshed_at  TIMESTAMPTZ NOT NULL,
+    store_status  SMALLINT
 );
 
 -- ---------------------------------------------------------------

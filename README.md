@@ -25,6 +25,7 @@ One owner per file so edits don't collide. If you need a change in someone else'
 | `insert_data.sql` | AJ | INSERT statements that fill the database |
 | `queries.sql` | AJ | Demo SQL queries (SELECT, INSERT, UPDATE, DELETE) |
 | `tool.py` | Alvin | LLM agent and its tools |
+| `updater.py`, `steam_api.py`, `schedule_updater.py` | Alvin | Refresh prices, reviews and Steam Deck status from the Steam API, nightly |
 | `README.md`, repo setup | TODO | Documentation and repo management |
 | `report/` | All | Phase report and ER diagram |
 
@@ -76,7 +77,7 @@ GEMINI_API_KEY=
 DATABASE_URL=postgresql://postgres@localhost:5432/steamintel
 STEAM_API_KEY=
 STEAM_ID=
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 ### 4. Build the database
@@ -100,7 +101,30 @@ To start over from scratch:
 dropdb steamintel && createdb steamintel
 ```
 
-### 5. Run the agent
+### 5. Refresh from Steam (optional, needs internet)
+
+The CSVs are a September 2025 snapshot: about 28% of games have no USD price, review totals stop at 100 per game, and every game's Steam Deck status is `Unknown`. `updater.py` fetches current values from Steam's store API in batches of 100 games:
+
+```bash
+python updater.py --dry-run      # preview the first batch, saves nothing
+python updater.py                # every game not refreshed in 7 days (~25 min for all 150k)
+python updater.py --limit 1000   # a smaller run
+```
+
+It's safe to stop with Ctrl+C and re-run: finished batches are saved, and recently refreshed games are skipped. Refresh times are stored in `game_refresh`. Rebuilding the database clears them, so run the updater again afterwards. No Steam API key is needed. For the first full run, `--batch-size 250` cuts it to about 10 minutes.
+
+**Keep it fresh automatically (Windows):**
+
+```bash
+python schedule_updater.py install --print   # preview the scheduled task
+python schedule_updater.py install           # register it
+python schedule_updater.py status            # last run, result, next run
+python schedule_updater.py remove            # unregister it
+```
+
+The task starts at 3:00 AM, but only once the PC has been idle for 10 minutes. It stops if you come back and resumes the next time you're idle, runs at below-normal priority, skips when on battery, and catches up the next day if the PC was off. Each night it refreshes the 22,000 most out-of-date games (about 4 minutes), so the whole catalog is refreshed about once a week. Set `PGDATA` in `.env` to your Postgres data folder and it will also start the database for the run and stop it afterwards. Output goes to `logs/updater.log`.
+
+### 6. Run the agent
 
 ```bash
 python tool.py
@@ -126,7 +150,8 @@ The ER diagram is in `report/`.
 | `fetch_cache(key)` | Looks up a cached result |
 | `get_metadata(game_ID)` | Name, price, genres, developers, and review score for one game |
 | `get_userLib()` | Pulls the user's owned games from the Steam API |
-| `find_reccomendations(limit)` | Recommends games similar to the user's most played |
+| `get_user_profile()` | The user's taste profile: genres/tags they play most (weighted 0-1), built by `recommender.py` and cached |
+| `find_reccomendations(limit, max_price_usd, min_reviews)` | Unowned games ranked by profile match × review score × review count, with the genres/tags that matched |
 
 The agent's database connection is read-only, so it can't modify data.
 

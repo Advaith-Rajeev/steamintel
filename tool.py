@@ -8,43 +8,58 @@
 #   optional:   GEMINI_MODEL
 
 import os, json, time
-import psycopg2, psycopg2.extras, requests
+import psycopg2, psycopg2.extras
 from dotenv import load_dotenv
+import steam_api, recommender
+from typing import Optional
 from google import genai
 from google.genai import types
 
 load_dotenv()
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")  # check AI Studio for current free-tier models
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")  # 2.5-flash is closed to new accounts; check AI Studio for current models
 MAX_ROWS = 50          # cap on rows sent back to the LLM per query
 MAX_TOOL_CALLS = 10    # stop runaway loops
+# Steam rounds scores to whole percents, so tiny games easily hit exactly 100%; without a floor,
+# "top rated" lists fill up with games that have a few dozen reviews
+MIN_REVIEWS_FOR_RANKING = 500
 
 client = genai.Client()  # reads GEMINI_API_KEY from the environment
 db = psycopg2.connect(os.getenv("DATABASE_URL", "postgresql://postgres@localhost:5432/steamintel"))
 db.set_session(readonly=True)  # the agent can only read, never modify the DB
 _cache = {}  # key -> (expires_at, value); lives in memory, empties when the program exits
 
-SYSTEM_PROMPT = """You are SteamIntel, an assistant that answers questions about the Steam catalog
+SYSTEM_PROMPT = f"""You are SteamIntel, an assistant that answers questions about the Steam catalog
 by querying a PostgreSQL database. Call get_database_schema before writing SQL if you have not yet.
 Notes about the data:
-- Every row in game is a game (no DLC, demos or software). The data was collected in September 2025.
-- game.price_usd is the current price in dollars, after any discount; 0 or NULL means free.
-- review has one row per game: review_score_pct (0-100, % positive) and total_reviews.
-  When ranking by score, require a minimum total_reviews so games with a handful of reviews don't dominate.
+- Every row in game is a game (no DLC, demos or software). The catalog was collected in September 2025;
+  prices, review totals and steam_deck_status may be newer: game_refresh.refreshed_at says when each
+  game was last updated from Steam (no row = still the September 2025 snapshot).
+- game.price_usd is the current price in dollars, after any discount. 0 means free. NULL means Steam
+  isn't selling it (mostly unreleased "coming soon" games), so leave NULL out of price filters and averages.
+- review has one row per game: review_score_pct (0-100, % positive; NULL when it has no reviews)
+  and total_reviews (Steam's real total).
+- Ranking by rating ("top rated", "best", "highest-rated", "most loved", ...): unless the user names
+  their own minimum, add total_reviews >= {MIN_REVIEWS_FOR_RANKING}, ORDER BY review_score_pct DESC,
+  total_reviews DESC (scores are whole percents, so ties are common), and tell the user the
+  {MIN_REVIEWS_FOR_RANKING}-review minimum was applied. If that leaves too few results (e.g. a narrow genre or
+  year), retry with a lower minimum and say which one you used.
 - Developers, publishers, genres and tags are many-to-many with game through
   game_developer, game_publisher, game_genre and game_tag (join on app_id, then the *_id column).
   Each of those tables stores its label in a column called name.
+For recommendations, use find_reccomendations; to explain why, use get_user_profile.
 Write only SELECT queries. Answer concisely and show the numbers you used."""
 
 
-def _query(sql, params=None):
+def _query(sql, params=None, max_rows=MAX_ROWS):
     # every DB tool goes through here so a failed query can't leave the connection stuck
     # in an aborted transaction (which would make every later query fail too)
     try:
         with db.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute("SET statement_timeout = 10000")
             cur.execute(sql, params)
-            return [dict(r) for r in cur.fetchmany(MAX_ROWS)]
+            rows = cur.fetchall() if max_rows is None else cur.fetchmany(max_rows)
+            return [dict(r) for r in rows]
     finally:
         db.rollback()  # end the read-only transaction, and clear it if the query failed
 
@@ -129,14 +144,7 @@ def get_userLib() -> str:
     if cached != "MISS":
         return cached
 
-    resp = requests.get(
-        "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/",
-        params={"key": os.getenv("STEAM_API_KEY"), "steamid": os.getenv("STEAM_ID"),
-                "include_appinfo": 1, "format": "json"},
-        timeout=15,
-    )
-    resp.raise_for_status()
-    games = resp.json().get("response", {}).get("games", [])
+    games = steam_api.get_owned_games(os.getenv("STEAM_API_KEY"), os.getenv("STEAM_ID"))
     games = sorted(
         ({"appid": g["appid"], "name": g.get("name"), "playtime_hours": round(g["playtime_forever"] / 60, 1)}
          for g in games),
@@ -147,44 +155,78 @@ def get_userLib() -> str:
     return result
 
 
+def _profile():
+    # the full profile (with owned app IDs) for recommender.recommend; built once, then cached
+    cached = fetch_cache("profile")
+    if cached != "MISS":
+        return json.loads(cached)
+
+    library = json.loads(get_userLib())
+    if not library:
+        return None
+    try:
+        recent = {g["appid"]: g.get("playtime_2weeks", 0) / 60
+                  for g in steam_api.get_recently_played(os.getenv("STEAM_API_KEY"), os.getenv("STEAM_ID"))}
+    except Exception:
+        recent = {}  # recent playtime is a bonus; the profile still works from total playtime
+
+    profile = recommender.build_profile(lambda sql, params: _query(sql, params, max_rows=None), library, recent)
+    if profile is not None:
+        store_cache("profile", json.dumps(profile))  # same 1-hour lifetime as the cached library
+    return profile
+
+
+# The user's taste profile: the "probable preference vector" from the proposal, cached for quick lookups
+def get_user_profile() -> str:
+    """Get the user's taste profile: the genres/tags they play most (weighted 0-1), which of their games
+    it is based on, and the price they usually play at. Use it to explain recommendations."""
+    profile = _profile()
+    if profile is None:
+        return "No profile: the user's library is empty, private, or none of their games are in the database."
+    return json.dumps({k: v for k, v in profile.items() if k != "owned_app_ids"})
+
+
 #  Calculate matching metadata from probable user recommendations to build a profile of recommended games
-def find_reccomendations(limit: int) -> str:
-    """Recommend games the user doesn't own that share the most genres and tags with their most-played games."""
-    owned = json.loads(get_userLib())
-    if not owned:
-        return "User library is empty or private."
-    owned_ids = [g["appid"] for g in owned]
-    top_ids = owned_ids[:10]  # the user's taste profile = their 10 most-played games
+def find_reccomendations(limit: int = 10, max_price_usd: Optional[float] = None, min_reviews: int = 100) -> str:
+    """Recommend games the user doesn't own, ranked by how well their genres/tags match the user's
+    taste profile, weighted by review score and review count. Each result says which genres/tags matched.
 
-    # profile = how often each genre/tag appears among the top games; an unowned game scores
-    # the sum of the weights of the genres/tags it shares with that profile
-    return _to_json(_query("""
-            WITH features AS (
-                SELECT app_id, 'genre' AS kind, genre_id AS id FROM game_genre
-                UNION ALL
-                SELECT app_id, 'tag', tag_id FROM game_tag
-            ),
-            profile AS (
-                SELECT kind, id, COUNT(*) AS weight
-                FROM features
-                WHERE app_id = ANY(%s)
-                GROUP BY kind, id
-            )
-            SELECT g.app_id, g.name, g.price_usd, r.review_score_pct, r.total_reviews,
-                   SUM(p.weight) AS match_score
-            FROM features f
-            JOIN profile p USING (kind, id)
-            JOIN game g ON g.app_id = f.app_id
-            LEFT JOIN review r ON r.app_id = g.app_id
-            WHERE NOT (g.app_id = ANY(%s))
-            GROUP BY g.app_id, g.name, g.price_usd, r.review_score_pct, r.total_reviews
-            ORDER BY match_score DESC, r.review_score_pct DESC NULLS LAST
-            LIMIT %s
-        """, (top_ids, owned_ids, min(int(limit), MAX_ROWS))))
+    Args:
+        limit: how many games to return (max 50).
+        max_price_usd: only games at or below this price; leave out for no price limit.
+        min_reviews: skip games with fewer reviews than this.
+    """
+    profile = _profile()
+    if profile is None:
+        return "No recommendations: the user's library is empty, private, or none of their games are in the database."
+
+    key = f"recs:{limit}:{max_price_usd}:{min_reviews}"
+    cached = fetch_cache(key)
+    if cached != "MISS":
+        return cached
+    result = _to_json(recommender.recommend(
+        _query, profile, limit=min(int(limit), MAX_ROWS),
+        max_price_usd=None if max_price_usd is None else float(max_price_usd), min_reviews=int(min_reviews)))
+    store_cache(key, result)
+    return result
 
 
-TOOLS = [get_database_schema, execute_sql, fetch_cache, get_metadata, get_userLib, find_reccomendations]
+TOOLS = [get_database_schema, execute_sql, fetch_cache, get_metadata, get_userLib, get_user_profile,
+         find_reccomendations]
 TOOL_FUNCTIONS = {f.__name__: f for f in TOOLS}
+
+
+def _generate(history, config, attempts=4):
+    # Gemini answers 503 ("high demand") or 429 (free-tier rate limit) at busy times; those usually
+    # pass within seconds, so wait 5s, 10s, 20s before giving up instead of failing the question
+    for attempt in range(attempts):
+        try:
+            return client.models.generate_content(model=MODEL, contents=history, config=config)
+        except genai.errors.APIError as e:
+            if e.code not in (429, 500, 503) or attempt == attempts - 1:
+                raise
+            print(f"  [gemini busy ({e.code}), retrying in {5 * 2 ** attempt}s]")
+            time.sleep(5 * 2 ** attempt)
 
 
 def run_agent(user_input, history):
@@ -197,7 +239,7 @@ def run_agent(user_input, history):
     )
 
     for _ in range(MAX_TOOL_CALLS):
-        response = client.models.generate_content(model=MODEL, contents=history, config=config)
+        response = _generate(history, config)
         if not response.candidates or response.candidates[0].content is None:
             return "Gemini returned no answer (possibly blocked by a safety filter). Try rephrasing."
         history.append(response.candidates[0].content)
