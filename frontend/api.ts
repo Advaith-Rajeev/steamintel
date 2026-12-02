@@ -1,5 +1,6 @@
-// set VITE_API_URL (e.g. in frontend/.env.local) when the backend isn't on localhost:8000
-const base = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '') + '/api';
+// The built app is served by the API itself (python start.py), so it calls its own address. The dev server
+// (npm run dev, port 5173) calls the API on localhost:8000. VITE_API_URL (e.g. in frontend/.env.local) overrides both.
+const base = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:8000' : '')).replace(/\/+$/, '') + '/api';
 const json = {'Content-Type': 'application/json'};
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   let response: Response;

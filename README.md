@@ -55,7 +55,9 @@ The CSVs are a September 2025 snapshot. `updater.py` then adds what the CSVs lac
   ```bash
   createdb -E UTF8 -T template0 --locale=C steamintel
   ```
-- A Gemini API key from Google AI Studio
+- A Gemini API key from Google AI Studio (free)
+- Chrome or Edge, to open SteamIntel in its own app window (any browser works in a tab)
+- Node.js 22.12+ **only if you change the frontend**: the built app is already in `frontend/dist`
 - A Steam Web API key (https://steamcommunity.com/dev/apikey), so users can link their Steam account for recommendations. Without it, chat still works; account linking doesn't.
 
 ### 2. Install and configure
@@ -117,9 +119,23 @@ The task starts at 3:00 AM, but only once the PC has been idle for 10 minutes. I
 ### 5. Run it
 
 ```bash
-uvicorn api:app --reload --port 8000    # web API for the frontend; docs at http://localhost:8000/docs
-python tool.py                          # or: chat in the terminal
+python start.py
 ```
+
+That's the whole app in one command: it starts PostgreSQL if it isn't running (set `PGDATA` in `.env` to its data
+folder), starts the API, and opens SteamIntel at http://localhost:8000 in its own app window (Edge or Chrome,
+no tabs or address bar). Ctrl+C stops it, and stops PostgreSQL again if `start.py` started it.
+
+- `python start.py --browser` opens it in a normal browser tab; `--no-open` only runs the server; `--port 8001` picks another port.
+- **Install it like an app:** in the window's `⋯` menu (Edge) or the install icon in the address bar (Chrome),
+  choose **Install SteamIntel**. It then gets its own Start-menu and taskbar icon. It still needs `python start.py`
+  running, since that's the server it talks to.
+- API docs: http://localhost:8000/docs. Chat in the terminal instead: `python tool.py`.
+- **Account linking** ("Connect Steam") needs `STEAM_API_KEY` in `.env`; without it the rest of the app works.
+
+**Working on the frontend:** run the API with `uvicorn api:app --reload --port 8000` and, in a second terminal,
+`cd frontend`, `npm ci`, `npm run dev`, then open http://localhost:5173 (it reloads as you edit). `start.py` rebuilds
+`frontend/dist` on its own when Node is installed and the sources changed; commit the rebuilt `dist` with your change.
 
 ### Demo queries
 
