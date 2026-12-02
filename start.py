@@ -27,7 +27,12 @@ VENV_PYTHON = ROOT / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" 
 
 def run_in_venv():
     # re-run under the project's .venv (made by init.py), where fastapi, uvicorn and the rest are installed
-    if VENV_PYTHON.exists() and Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
+    if not VENV_PYTHON.exists():
+        sys.exit("SteamIntel isn't set up in this folder yet. First run:\n"
+                 "    python init.py --setup-only     (then fill in .env)\n"
+                 "    python init.py --restore\n"
+                 "and then python start.py again.")
+    if Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
         sys.exit(subprocess.call([str(VENV_PYTHON), str(ROOT / "start.py"), *sys.argv[1:]]))
 
 
