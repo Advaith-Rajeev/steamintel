@@ -96,9 +96,10 @@ CREATE TABLE game_tag (
 -- ---------------------------------------------------------------
 
 CREATE TABLE game_refresh (
-    app_id        INTEGER PRIMARY KEY REFERENCES game(app_id) ON DELETE CASCADE,
-    refreshed_at  TIMESTAMPTZ NOT NULL,
-    store_status  SMALLINT
+    app_id            INTEGER PRIMARY KEY REFERENCES game(app_id) ON DELETE CASCADE,
+    refreshed_at      TIMESTAMPTZ NOT NULL,
+    store_status      SMALLINT,
+    tags_refreshed_at TIMESTAMPTZ   -- tags change slowly, so they're refreshed weekly, not every run
 );
 
 -- ---------------------------------------------------------------

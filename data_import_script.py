@@ -189,14 +189,9 @@ def main():
         id_map = load_lookup(f'{name}s', table, id_col, set(used))
         load_junction(links, id_col, f'game_{name}', id_col, id_map, game_ids)
 
-    # CHANGED: Steam categories go into the tag table.
-    # Why: the dataset has no user tags (Steam's store API doesn't return them), but it does
-    # have categories like "Single-player", "Co-op" and "Steam Achievements". They're the
-    # closest substitute, so tag-based queries and recommendations have data.
-    links = read_csv('application_categories')
-    used = links.loc[links['appid'].isin(game_ids), 'category_id']
-    id_map = load_lookup('categories', 'tag', 'tag_id', set(used))
-    load_junction(links, 'category_id', 'game_tag', 'tag_id', id_map, game_ids)
+    # CHANGED: tag and game_tag are left empty here; updater.py fills them with Steam's user tags.
+    # Why: tag means real user tags ("Farming Sim", "Cozy"). The CSVs don't have them, only Steam
+    # categories ("Co-op", "Steam Achievements"), which earlier versions loaded as a stand-in.
 
     print("Resetting Sequences...")
     # sync db sequences (schema.sql: supplied IDs don't advance them, so the demo INSERT would collide)

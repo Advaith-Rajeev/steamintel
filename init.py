@@ -1,4 +1,5 @@
-"""Set up dependencies, load the midterm database, and normalize genre labels."""
+"""Set up dependencies, load the midterm database, normalize genre and company names,
+and create the agent's read-only database account."""
 import argparse
 import json
 import os
@@ -6,11 +7,133 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from urllib.parse import urlsplit, urlunsplit, quote
 import venv
 
 ROOT = Path(__file__).resolve().parent
 TABLES = ("game", "developer", "publisher", "genre", "tag", "review",
           "game_developer", "game_publisher", "game_genre", "game_tag")
+AGENT_ROLE = "steamintel_agent"
+# The ready-made database: a pg_dump attached to the repo's GitHub release. "latest/download" always
+# points at the newest release's file, so shipping a newer snapshot never needs a code change.
+SNAPSHOT_URL = "https://github.com/Advaith-Rajeev/steamintel/releases/latest/download/steamintel_snapshot.dump"
+
+
+def normalize_companies(conn):
+    """Merge developer/publisher rows that are the same company under different spellings
+    ("Valve" / "Valve Corporation", "CAPCOM Co., Ltd." / "Capcom"). Returns rows merged per table.
+
+    The name kept is the one linked to the most games. Without this, "which developer made
+    the most ..." splits one company's games across several rows.
+    """
+    import psycopg2.extras
+    from names import company_key
+
+    merged = {}
+    with conn:
+        with conn.cursor() as cur:
+            for table, id_col, link in (("developer", "developer_id", "game_developer"),
+                                        ("publisher", "publisher_id", "game_publisher")):
+                cur.execute(f"""
+                    SELECT t.{id_col}, t.name, COUNT(l.app_id)
+                    FROM {table} t LEFT JOIN {link} l ON l.{id_col} = t.{id_col}
+                    GROUP BY t.{id_col}, t.name
+                """)
+                groups = {}
+                for id_, name, games in cur.fetchall():
+                    groups.setdefault(company_key(name), []).append((-games, len(name), id_))
+                mapping = []
+                for rows in groups.values():
+                    if len(rows) > 1:
+                        rows.sort()  # most games first, then the shortest name, then the oldest ID
+                        keep = rows[0][2]
+                        mapping += [(old, keep) for _, _, old in rows[1:]]
+                merged[table] = len(mapping)
+                if not mapping:
+                    continue
+                cur.execute("CREATE TEMP TABLE merge_map (old_id INTEGER, keep_id INTEGER) ON COMMIT DROP")
+                psycopg2.extras.execute_values(cur, "INSERT INTO merge_map VALUES %s", mapping)
+                cur.execute(f"""INSERT INTO {link} (app_id, {id_col})
+                                SELECT l.app_id, m.keep_id FROM {link} l JOIN merge_map m ON l.{id_col} = m.old_id
+                                ON CONFLICT DO NOTHING""")
+                cur.execute(f"DELETE FROM {link} l USING merge_map m WHERE l.{id_col} = m.old_id")
+                cur.execute(f"DELETE FROM {table} t USING merge_map m WHERE t.{id_col} = m.old_id")
+                cur.execute("DROP TABLE merge_map")
+    return merged
+
+
+def setup_agent_role(conn, url):
+    """Create a database account that can only read, for tool.py's Gemini agent. Returns its URL.
+
+    tool.py already opens its connection read-only, but that's enforced by our code. With this
+    account, Postgres itself refuses any INSERT/UPDATE/DELETE/DROP the model might write.
+    """
+    password = os.getenv("AGENT_DB_PASSWORD")
+    with conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (AGENT_ROLE,))
+            if cur.fetchone() is None:
+                cur.execute(f"CREATE ROLE {AGENT_ROLE} LOGIN")
+            if password:
+                cur.execute(f"ALTER ROLE {AGENT_ROLE} PASSWORD %s", (password,))
+            cur.execute("SELECT current_database()")
+            db = cur.fetchone()[0]
+            cur.execute(f'GRANT CONNECT ON DATABASE "{db}" TO {AGENT_ROLE}')
+            cur.execute(f"GRANT USAGE ON SCHEMA public TO {AGENT_ROLE}")
+            cur.execute(f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {AGENT_ROLE}")
+            # tables created later (e.g. game_refresh by updater.py) are readable too
+            cur.execute(f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO {AGENT_ROLE}")
+            cur.execute(f"ALTER ROLE {AGENT_ROLE} SET default_transaction_read_only = on")
+    parts = urlsplit(url)
+    userinfo = AGENT_ROLE + (":" + quote(password, safe="") if password else "")
+    host = parts.netloc.rsplit("@", 1)[-1]
+    return urlunsplit(parts._replace(netloc=f"{userinfo}@{host}"))
+
+
+def _pg_tool(name):
+    # pg_restore may not be on PATH on Windows; the installer puts it in Program Files\PostgreSQL\<ver>\bin
+    found = shutil.which(name)
+    if found:
+        return found
+    for bin_dir in sorted(Path(r"C:\Program Files\PostgreSQL").glob("*/bin"), reverse=True):
+        if (bin_dir / f"{name}.exe").exists():
+            return str(bin_dir / f"{name}.exe")
+    raise FileNotFoundError(f"{name} not found. Add PostgreSQL's bin folder to PATH.")
+
+
+def restore_snapshot(source, url):
+    """Load the ready-made database (a pg_dump file) instead of importing the CSVs and running
+    the updater: about a minute instead of 30+. source is a file path or an http(s) URL.
+
+    Replaces any SteamIntel tables already in the database, in one transaction: if anything
+    fails, the database is left exactly as it was.
+    """
+    path = Path(source)
+    if str(source).startswith(("http://", "https://")):
+        import requests
+        path = ROOT / "data" / "steamintel_snapshot.dump"
+        path.parent.mkdir(exist_ok=True)
+        print(f"Downloading the database snapshot from {source} ...", flush=True)
+        with requests.get(source, stream=True, timeout=60) as resp:
+            resp.raise_for_status()
+            with path.open("wb") as f:
+                for chunk in resp.iter_content(1 << 20):
+                    f.write(chunk)
+    if not path.is_file():
+        raise ValueError(f"Snapshot not found: {path}")
+    print(f"Restoring {path.name} ({path.stat().st_size / 1e6:.1f} MB) ...", flush=True)
+    subprocess.run([_pg_tool("pg_restore"), "--clean", "--if-exists", "--no-owner", "--no-privileges",
+                    "--single-transaction", "--exit-on-error", "-d", url, str(path)], check=True)
+
+
+def _save_env(key, value):
+    # add a setting to .env if it isn't there yet (never overwrites what the user set)
+    env = ROOT / ".env"
+    text = env.read_text(encoding="utf-8") if env.exists() else ""
+    if any(line.split("=", 1)[0].strip() == key for line in text.splitlines()):
+        return False
+    env.write_text(text + ("" if text.endswith("\n") or not text else "\n") + f"{key}={value}\n", encoding="utf-8")
+    return True
 
 
 def normalize_genres(conn):
@@ -46,8 +169,9 @@ def initialize(args):
 
     load_dotenv(ROOT / ".env")
     url = os.getenv("DATABASE_URL", "postgresql://postgres@localhost:5432/steamintel")
-    required_files = ("applications", "reviews", "developers", "publishers", "genres", "categories",
-                      "application_developers", "application_publishers", "application_genres", "application_categories")
+    # no categories files: tags come from Steam's user tags via updater.py
+    required_files = ("applications", "reviews", "developers", "publishers", "genres",
+                      "application_developers", "application_publishers", "application_genres")
     conn = psycopg2.connect(url, connect_timeout=10)
     try:
         with conn:
@@ -55,6 +179,10 @@ def initialize(args):
                 cur.execute("SHOW server_encoding")
                 if cur.fetchone()[0] != "UTF8":
                     raise ValueError("This dataset requires a UTF8 PostgreSQL database.")
+        if args.restore:
+            restore_snapshot(args.restore, url)
+        with conn:
+            with conn.cursor() as cur:
                 cur.execute("SET LOCAL search_path TO public")
                 cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
                 existing = {row[0] for row in cur.fetchall()} & set(TABLES)
@@ -81,6 +209,15 @@ def initialize(args):
         else:
             print("Existing games found; preserving the loaded data. Use --reload only to replace it.", flush=True)
         changed = normalize_genres(conn)
+        merged_companies = normalize_companies(conn)
+        try:
+            agent_url = setup_agent_role(conn, url)
+            if _save_env("AGENT_DATABASE_URL", agent_url):
+                print(f"Added AGENT_DATABASE_URL={agent_url} to .env (tool.py's read-only connection).", flush=True)
+        except psycopg2.Error as exc:  # e.g. the account in DATABASE_URL may not create roles
+            conn.rollback()
+            print(f"Couldn't create the read-only agent account ({exc.pgerror or exc}). "
+                  "tool.py will keep using DATABASE_URL in read-only mode.", flush=True)
         aliases_path = ROOT / "genre_aliases.json"
         canonical = set(json.loads(aliases_path.read_text(encoding="utf-8")))
         with conn:
@@ -94,8 +231,12 @@ def initialize(args):
                 cur.execute("SELECT name FROM genre ORDER BY name")
                 unmapped = [row[0] for row in cur.fetchall() if row[0] not in canonical]
         print(json.dumps({"table_counts": counts, "normalized_genre_rows": changed,
+                          "merged_company_rows": merged_companies,
                           "unknown_usd_prices": unknown_prices, "unmapped_genres": unmapped}, indent=2, ensure_ascii=False))
         print("Ready for the PostgreSQL console demo. Run: psql -d steamintel -f queries.sql")
+        if counts["tag"] == 0:
+            print("Next, fill in user tags, current prices/reviews and new releases (needs internet, ~10 min):\n"
+                  "  python updater.py --batch-size 250")
     finally:
         conn.close()
 
@@ -106,6 +247,8 @@ def main():
     parser.add_argument("--setup-only", action="store_true", help="Install dependencies and create .env only")
     parser.add_argument("--skip-install", action="store_true", help="Reuse installed .venv dependencies")
     parser.add_argument("--reload", action="store_true", help="Replace existing table data using the team's importer")
+    parser.add_argument("--restore", nargs="?", const=SNAPSHOT_URL, default=None, metavar="FILE_OR_URL",
+                        help="Load the ready-made database instead of the CSVs (default: the GitHub release)")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.data_dir = args.data_dir.resolve()
@@ -126,10 +269,11 @@ def main():
         shutil.copyfile(ROOT / ".env.example", ROOT / ".env")
         print("Created .env. Configure DATABASE_URL before importing. The database must already exist.", flush=True)
     if args.setup_only:
-        print("Setup complete. Next: python init.py --data-dir path/to/steam_dataset_2025_csv")
+        print("Setup complete. Next: python init.py --restore   (or --data-dir path/to/steam_dataset_2025_csv)")
         return 0
     return subprocess.run([str(python), str(ROOT / "init.py"), "--worker", "--data-dir", str(args.data_dir),
-                           *(["--reload"] if args.reload else [])], cwd=ROOT).returncode
+                           *(["--reload"] if args.reload else []),
+                           *(["--restore", str(args.restore)] if args.restore else [])], cwd=ROOT).returncode
 
 
 if __name__ == "__main__":

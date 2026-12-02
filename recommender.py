@@ -117,7 +117,11 @@ def recommend(run, profile, limit=10, max_price_usd=None, min_reviews=100):
         FROM matches m
         JOIN game g   ON g.app_id = m.app_id
         JOIN review r ON r.app_id = m.app_id
+        -- store_status 1 = live on the store; anything else (e.g. 15) means Steam no longer sells it.
+        -- No game_refresh row = not checked yet, so it's kept.
+        LEFT JOIN game_refresh f ON f.app_id = m.app_id
         WHERE m.match >= %(min_match)s
+          AND COALESCE(f.store_status, 1) = 1
           AND r.total_reviews >= %(min_reviews)s
           AND (%(max_price)s::numeric IS NULL OR g.price_usd <= %(max_price)s)
         ORDER BY score DESC, r.total_reviews DESC
@@ -130,3 +134,34 @@ def recommend(run, profile, limit=10, max_price_usd=None, min_reviews=100):
         "total_weight": total_weight, "owned": profile["owned_app_ids"],
         "min_reviews": min_reviews, "min_match": MIN_MATCH, "max_price": max_price_usd, "limit": limit,
     })
+
+
+def similar_to(run, app_id, limit=10, min_reviews=100, max_price_usd=None, on_sale_only=False):
+    """Games sharing the most Steam user tags with app_id ("games like X"), best-reviewed first among
+    equally similar ones. Each row has shared_tags (how many) and shared (which).
+
+    Needs no Steam account: the tags describe the game, not the user. Delisted games are left out.
+    """
+    return run("""
+        WITH mine AS (SELECT tag_id FROM game_tag WHERE app_id = %(id)s)
+        SELECT g.app_id, g.name, g.price_usd, g.discount_pct, g.steam_deck_status,
+               r.review_score_pct, r.total_reviews,
+               COUNT(*) AS shared_tags,
+               (array_agg(t.name ORDER BY t.name))[1:8] AS shared
+        FROM game_tag gt
+        JOIN mine m   ON m.tag_id = gt.tag_id
+        JOIN tag t    ON t.tag_id = gt.tag_id
+        JOIN game g   ON g.app_id = gt.app_id
+        JOIN review r ON r.app_id = g.app_id
+        LEFT JOIN game_refresh f ON f.app_id = g.app_id
+        WHERE gt.app_id <> %(id)s
+          AND r.total_reviews >= %(min_reviews)s
+          AND COALESCE(f.store_status, 1) = 1
+          AND (%(max_price)s::numeric IS NULL OR g.price_usd <= %(max_price)s)
+          AND (NOT %(on_sale)s OR g.discount_pct > 0)
+        GROUP BY g.app_id, g.name, g.price_usd, g.discount_pct, g.steam_deck_status,
+                 r.review_score_pct, r.total_reviews
+        ORDER BY shared_tags DESC, r.review_score_pct DESC NULLS LAST, r.total_reviews DESC
+        LIMIT %(limit)s
+    """, {"id": app_id, "min_reviews": min_reviews, "max_price": max_price_usd,
+          "on_sale": on_sale_only, "limit": limit})

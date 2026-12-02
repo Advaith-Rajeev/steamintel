@@ -22,96 +22,86 @@ One owner per file so edits don't collide. If you need a change in someone else'
 | File | Owner | Purpose |
 |---|---|---|
 | `schema.sql` | TODO | ER-to-relational DDL (tables, keys, constraints) |
-| `insert_data.sql` | AJ | INSERT statements that fill the database |
+| `init.py`, `data_import_script.py`, `genre_aliases.json` | Team | Build the database from the Zenodo CSVs and clean names |
 | `queries.sql` | AJ | Demo SQL queries (SELECT, INSERT, UPDATE, DELETE) |
-| `tool.py` | Alvin | LLM agent and its tools |
-| `updater.py`, `steam_api.py`, `schedule_updater.py` | Alvin | Refresh prices, reviews and Steam Deck status from the Steam API, nightly |
+| `tool.py`, `recommender.py`, `steam_local.py` | Alvin | LLM agent, its tools, recommendations, local Steam library |
+| `api.py` | Alvin | Web API the frontend calls ([docs/API.md](docs/API.md)) |
+| `updater.py`, `steam_api.py`, `schedule_updater.py`, `names.py` | Alvin | Keep data current from the Steam API, nightly |
+| frontend | TODO | TypeScript UI that calls `api.py` |
 | `README.md`, repo setup | TODO | Documentation and repo management |
-| `report/` | All | Phase report and ER diagram |
+| `report/`, [docs/PROPOSAL_CHANGES.md](docs/PROPOSAL_CHANGES.md) | All | Phase report, ER diagram, differences from the proposal |
 
 ## Tech stack
 
 - **Database:** PostgreSQL (local)
-- **Agent:** Python, Gemini API (`google-genai`), `psycopg2`
-- **Cache:** in-memory in `tool.py` for now (Redis is a possible later upgrade)
-- **Frontend:** planned, not started
+- **Agent:** Python, Gemini API (`google-genai`, model `gemini-3.5-flash-lite`), `psycopg2`
+- **Web API:** FastAPI + uvicorn (`api.py`)
+- **Live data:** Steam Web API / store API (`steam_api.py`), refreshed nightly
+- **Cache:** in memory in `tool.py`
+- **Frontend:** TypeScript, in progress
 
 ## Dataset
 
-Source: [steam-dataset-2025](https://github.com/vintagedon/steam-dataset-2025).
+Source: [steam-dataset-2025](https://github.com/vintagedon/steam-dataset-2025), CSV package from Zenodo ([record 17266923](https://zenodo.org/records/17266923), file `steam_dataset_2025_csv_package_v1.zip`, 320 MB). Unzip it to `data/steam_dataset_2025_csv/`. Data files are large, so do **not** commit them; `data/` is git-ignored.
 
-- The GitHub repo only contains a 5,000-game sample in its `raw` folder, which is enough for development.
-- The full dataset (about 240k applications) is on Zenodo, DOI `10.5281/zenodo.17266922`. The CSV release is about 85 MB.
-- Data files are large, so do **not** commit them. Keep them in a local `data/` folder (ignored by Git).
+The CSVs are a September 2025 snapshot. `updater.py` then adds what the CSVs lack: current USD prices, real review totals (the CSVs cap at 100 per game), Steam Deck status, Steam's user tags, and games released since.
 
 ## Setup
 
 ### 1. Prerequisites
 
 - Python 3.10+
-- PostgreSQL 14+ (or Docker)
+- PostgreSQL 14+, with a **UTF8** database (non-English game names fail otherwise):
+  ```bash
+  createdb -E UTF8 -T template0 --locale=C steamintel
+  ```
 - A Gemini API key from Google AI Studio
-- Optional: a Steam Web API key and your SteamID64 (for the library and recommendation tools)
+- A Steam Web API key (https://steamcommunity.com/dev/apikey), so users can link their Steam account for recommendations. Without it, chat still works; account linking doesn't.
 
-### 2. Install dependencies
+### 2. Install and configure
 
 ```bash
-pip install -r requirements.txt
+python init.py --setup-only     # creates .venv, installs requirements.txt, copies .env.example to .env
 ```
 
-`requirements.txt` should contain:
+Fill in `.env` (**never commit it**; it's git-ignored):
 
 ```
-google-genai
-psycopg2-binary
-python-dotenv
-requests
-```
-
-### 3. Environment variables
-
-Copy `.env.example` to `.env` and fill in your values. **Never commit `.env`.**
-
-```
-GEMINI_API_KEY=
+GEMINI_API_KEY=                 # required
 DATABASE_URL=postgresql://postgres@localhost:5432/steamintel
-STEAM_API_KEY=
-STEAM_ID=
+STEAM_API_KEY=                  # for linking Steam accounts, see above
+STEAM_ID=                       # optional: your SteamID64, only used by the terminal chat (python tool.py)
 GEMINI_MODEL=gemini-3.5-flash-lite
+PGDATA=                         # optional, for the nightly updater to start Postgres itself
 ```
 
-### 4. Build the database
+### 3. Get the database
+
+**Ready-made (recommended, about a minute):**
 
 ```bash
-createdb steamintel
-psql -d steamintel -f schema.sql
-psql -d steamintel -f insert_data.sql
+python init.py --restore
 ```
 
-Check that it worked:
+Downloads the finished database (about 23 MB) from the repo's latest GitHub release and loads it: 215,000+ games with current prices, real review totals, Steam Deck status, user tags and games released up to December 2026. `--restore path/to/steamintel_snapshot.dump` uses a file you already have.
+
+**Or build it yourself from the dataset (30+ minutes):**
 
 ```bash
-psql -d steamintel -c "\dt"
-psql -d steamintel -c "SELECT COUNT(*) FROM game;"
+python init.py --data-dir data/steam_dataset_2025_csv
 ```
 
-To start over from scratch:
+This loads the CSVs (if the database is empty), merges genre names into English and duplicate company names ("Valve" / "Valve Corporation"), and creates a **read-only database account** for the agent, adding `AGENT_DATABASE_URL` to `.env`. `--reload` rebuilds from scratch. Both ways create that account.
+
+### 4. Bring it up to date from Steam (needs internet; ~30 min after building from the dataset, a few minutes after `--restore`)
 
 ```bash
-dropdb steamintel && createdb steamintel
+python updater.py --batch-size 250
 ```
 
-### 5. Refresh from Steam (optional, needs internet)
+Fills in user tags, current prices, real review totals and Steam Deck status for every game, and (with `STEAM_API_KEY`) adds games released after September 2025. Safe to stop with Ctrl+C and re-run; finished batches are saved. `--dry-run` previews without saving.
 
-The CSVs are a September 2025 snapshot: about 28% of games have no USD price, review totals stop at 100 per game, and every game's Steam Deck status is `Unknown`. `updater.py` fetches current values from Steam's store API in batches of 100 games:
-
-```bash
-python updater.py --dry-run      # preview the first batch, saves nothing
-python updater.py                # every game not refreshed in 7 days (~25 min for all 150k)
-python updater.py --limit 1000   # a smaller run
-```
-
-It's safe to stop with Ctrl+C and re-run: finished batches are saved, and recently refreshed games are skipped. Refresh times are stored in `game_refresh`. Rebuilding the database clears them, so run the updater again afterwards. No Steam API key is needed. For the first full run, `--batch-size 250` cuts it to about 10 minutes.
+Steam limits how fast it can be asked (about one request a second), so that's what sets the speed, not your PC. To stay under it: tags change slowly and are only re-fetched when over a week old (`--tag-days`), and if Steam answers "too many requests" (HTTP 429), the updater widens the gap between requests (up to 5 s) and eases back once Steam stops complaining.
 
 **Keep it fresh automatically (Windows):**
 
@@ -122,15 +112,20 @@ python schedule_updater.py status            # last run, result, next run
 python schedule_updater.py remove            # unregister it
 ```
 
-The task starts at 3:00 AM, but only once the PC has been idle for 10 minutes. It stops if you come back and resumes the next time you're idle, runs at below-normal priority, skips when on battery, and catches up the next day if the PC was off. Each night it refreshes the 22,000 most out-of-date games (about 4 minutes), so the whole catalog is refreshed about once a week. Set `PGDATA` in `.env` to your Postgres data folder and it will also start the database for the run and stop it afterwards. Output goes to `logs/updater.log`.
+The task starts at 3:00 AM, but only once the PC has been idle for 10 minutes. It stops if you come back and resumes the next time you're idle, runs at below-normal priority, skips when on battery, and catches up the next day if the PC was off. Each night it refreshes the 22,000 most out-of-date games (about 4 minutes), so the whole catalog is refreshed about once a week. Output goes to `logs/updater.log`.
 
-### 6. Run the agent
+### 5. Run it
 
 ```bash
-python tool.py
+uvicorn api:app --reload --port 8000    # web API for the frontend; docs at http://localhost:8000/docs
+python tool.py                          # or: chat in the terminal
 ```
 
-Then type a question at the `>` prompt. Type `quit` to exit.
+### Demo queries
+
+```bash
+psql -d steamintel -f queries.sql
+```
 
 ## Database design
 
@@ -138,8 +133,10 @@ Entities: `game`, `developer`, `publisher`, `genre`, `tag`, `review`.
 
 - Many-to-many relationships use junction tables: `game_developer`, `game_publisher`, `game_genre`, `game_tag`.
 - `review` is one-to-one with `game`: `review.app_id` is a NOT NULL foreign key with a UNIQUE constraint.
+- `tag` holds Steam's **user tags** ("Farming Sim", "Cozy", "Roguelike"); `game_tag` links each game to its top 20.
+- `game_refresh` is bookkeeping for the updater (when each game was last refreshed, and whether it's still on the store), not part of the ER design.
 
-The ER diagram is in `report/`.
+The ER diagram is in `report/`. How the built project differs from the proposal: [docs/PROPOSAL_CHANGES.md](docs/PROPOSAL_CHANGES.md).
 
 ## Agent tools (`tool.py`)
 
@@ -148,26 +145,25 @@ The ER diagram is in `report/`.
 | `get_database_schema()` | Returns tables and columns so the LLM writes valid SQL |
 | `execute_sql(sql_query)` | Runs a read-only SELECT and returns up to 50 rows |
 | `fetch_cache(key)` | Looks up a cached result |
-| `get_metadata(game_ID)` | Name, price, genres, developers, and review score for one game |
-| `get_userLib()` | Pulls the user's owned games from the Steam API |
-| `get_user_profile()` | The user's taste profile: genres/tags they play most (weighted 0-1), built by `recommender.py` and cached |
-| `find_reccomendations(limit, max_price_usd, min_reviews)` | Unowned games ranked by profile match × review score × review count, with the genres/tags that matched |
+| `get_metadata(game_ID)` | Price, reviews, Deck status, genres, tags, developers and publishers for one game |
+| `get_userLib()` | The user's Steam games and playtime (Steam Web API, or the local Steam files) |
+| `get_user_profile()` | The user's taste profile: genres/tags they play most (weighted 0-1), cached |
+| `find_reccomendations(limit, max_price_usd, min_reviews)` | Unowned games ranked by profile match × review score × review count |
+| `find_similar_games(game_name, ...)` | Games sharing the most user tags with a named game; works without a linked account |
 
-The agent's database connection is read-only, so it can't modify data.
+In the web app, the library tools use the Steam account the user linked, and nothing if they haven't; each user only ever sees their own. The terminal chat uses `STEAM_ID` from `.env`.
+
+The agent connects with a read-only database account, so Postgres itself refuses any write the model might attempt.
 
 ## Status
 
 - [x] Proposal
-- [x] ER diagram (needs rename and Tag cleanup)
-- [x] Agent tools (`tool.py`)
-- [ ] `schema.sql`
-- [ ] `insert_data.sql`
-- [ ] `queries.sql`
+- [x] ER diagram (differences from the built schema: [docs/PROPOSAL_CHANGES.md](docs/PROPOSAL_CHANGES.md))
+- [x] `schema.sql`, `init.py`, data import
+- [x] `queries.sql`
+- [x] Agent tools (`tool.py`), tested end to end with Gemini
+- [x] Live data: updater, nightly schedule, user tags, new releases
+- [x] Web API (`api.py`)
+- [ ] Frontend
 - [ ] Phase report
 - [ ] Demo
-- [ ] Frontend
-
-## Open decisions
-
-- `tool.py` currently queries the dataset's raw tables (`applications`, `reviews`, and so on). It needs to be pointed at our own schema (`game`, `review`, and so on) so the report, database, and app agree.
-- `find_reccomendations` depends on `description_embedding`, which only exists in the full Postgres dump. Decide whether to keep it or recommend by shared genres and tags instead.

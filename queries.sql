@@ -69,7 +69,9 @@ SELECT app_id, name, price_usd, discount_pct FROM game WHERE app_id = 9999991;  
 -- (1.5 pt for both selections) SELECT #1: proposal request 1
 -- "Show me the top 5 highest-rated RPGs under $20 that came out this year."
 -- The dataset was collected in September 2025, so "this year" means 2025.
--- The minimum review count stops a game with 3 reviews at 100% from topping the list.
+-- The 500-review minimum matches what the agent (tool.py) uses for any "top rated" question:
+-- Steam rounds scores to whole percents, so small games with a few dozen reviews easily hit
+-- exactly 100% and would fill the list without it.
 -- =============================================================
 
 SELECT g.name, g.release_date, g.price_usd, r.review_score_pct, r.total_reviews
@@ -80,7 +82,8 @@ JOIN review r      ON r.app_id = g.app_id
 WHERE ge.name = 'RPG'
   AND g.price_usd < 20
   AND g.release_date >= DATE '2025-01-01'
-  AND r.total_reviews >= 50
+  AND g.release_date <  DATE '2026-01-01'   -- newer games are added from Steam, so close the year too
+  AND r.total_reviews >= 500
 ORDER BY r.review_score_pct DESC, r.total_reviews DESC
 LIMIT 5;
 
@@ -88,7 +91,9 @@ LIMIT 5;
 -- =============================================================
 -- SELECT #2: proposal request 3
 -- "What is the average price of an Indie game compared to an Action game?"
--- Free games are left out so they don't drag the average toward $0.
+-- Free games are left out so they don't drag the average toward $0, and price_usd > 0 also
+-- leaves out NULL prices (unreleased games Steam isn't selling yet). The agent follows the
+-- same rule, so the app and this demo give the same numbers.
 -- A game tagged both Indie and Action counts in both groups.
 -- =============================================================
 
