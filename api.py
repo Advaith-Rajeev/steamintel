@@ -46,6 +46,11 @@ def _checked_steam_id(steam_id):
 
 # ---------------------------------------------------------------- chat
 
+class ContextTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(..., min_length=1, max_length=4000)
+
+
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000, examples=["What are the top 5 rated RPGs under $20?"])
     session_id: Optional[str] = Field(None, description="Leave out to start a new chat; send back the returned "
@@ -54,6 +59,20 @@ class ChatRequest(BaseModel):
                                                                    "chat. Fixed when the chat starts.")
     steam_id: Optional[str] = Field(None, description="The linked account's SteamID64, if the user linked one. "
                                                       "Without it, nothing from any Steam library is used.")
+    context: Optional[list[ContextTurn]] = Field(None, max_length=16, description=(
+        'Only for a new chat: earlier turns from a saved chat ("Continue in a new chat"), oldest first. '
+        "The AI gets them as background. Ignored when session_id continues an existing chat."))
+
+
+def _carried_history(turns):
+    # earlier turns go in as one plain-text message (plus a short reply so the roles keep alternating);
+    # replaying them as real turns would need the old tool calls, which the server no longer has
+    transcript = "\n\n".join(("User: " if t.role == "user" else "SteamIntel: ") + t.text for t in turns)
+    return [tool.types.Content(role="user", parts=[tool.types.Part(
+                text="This chat continues an earlier conversation. Use it as context for my next questions:\n\n"
+                     + transcript)]),
+            tool.types.Content(role="model", parts=[tool.types.Part(
+                text="Got it. I'll use that conversation as context.")])]
 
 
 @app.post("/api/chat", tags=["chat"])
@@ -68,9 +87,11 @@ def chat(req: ChatRequest):
     with _sessions_lock:
         for sid in [s for s, v in _sessions.items() if now - v["touched"] > SESSION_IDLE_SECONDS]:
             del _sessions[sid]
-        session_id = req.session_id if req.session_id in _sessions else str(uuid.uuid4())
-        session = _sessions.setdefault(session_id, {"history": [], "mode": req.mode, "touched": now,
-                                                    "lock": threading.Lock()})
+        is_new = req.session_id not in _sessions
+        session_id = str(uuid.uuid4()) if is_new else req.session_id
+        session = _sessions.setdefault(session_id, {
+            "history": _carried_history(req.context) if is_new and req.context else [],
+            "mode": req.mode, "touched": now, "lock": threading.Lock()})
         session["touched"] = now
     trace = []
     with session["lock"]:  # one question at a time per chat
@@ -120,22 +141,30 @@ def _suggestion_data():
 @app.get("/api/suggestions", tags=["chat"])
 def suggestions(mode: Literal["chat", "recommend"] = "chat",
                 linked: bool = Query(False, description="Has the user linked a Steam account?"),
-                count: int = Query(4, ge=1, le=8)):
+                count: int = Query(4, ge=1, le=12)):
     """Example prompts for the start of a chat, like the suggestions under a new Claude chat.
-    Freshly picked each call, using real tags and games from the database. Clicking one should send it."""
+    Freshly picked each call, using real tags and games from the database. Clicking one should send it.
+    In recommend mode with a linked account, the first one is always the library-based "what next" prompt."""
     d = _suggestion_data()
     pick = lambda xs, k=1: random.sample(xs, k) if len(xs) >= k else (xs * k)[:k]
-    t1, t2 = pick(d["tags"], 2)
+    t1, t2, t3 = pick(d["tags"], 3)
     year = date.today().year - 1  # last full year
+    first = []
     if mode == "recommend":
         pool = [f"Recommend games like {pick(d['loved'])[0]}",
                 f"I love {t1} games. What should I try under $20?",
                 f"Suggest a highly rated {t2} game that's on sale right now",
                 "Recommend a co-op game for 4 friends with great reviews",
-                "Games like Minecraft that are on Steam"]
+                "Games like Minecraft that are on Steam",
+                f"A relaxing {t3} game I can play in short sessions",
+                "A great story-driven game under $15",
+                f"Hidden gem {t1} games with fewer than 5,000 reviews",
+                "A short game I can finish in a weekend",
+                "Free-to-play games that are actually good",
+                "A Steam Deck Verified game for a long flight"]
         if linked:
-            pool += ["What should I play next, based on my Steam library?",
-                     "Find something on sale that fits what I usually play",
+            first = ["What should I play next, based on my Steam library?"]
+            pool += ["Find something on sale that fits what I usually play",
                      "Which genres do I play most, and what am I missing out on?"]
     else:
         pool = [f"What's the average price of {t1} games compared to {t2} games?",
@@ -145,8 +174,15 @@ def suggestions(mode: Literal["chat", "recommend"] = "chat",
                 f"How many new {t2} games came out each year since 2020?",
                 f"Is {pick(d['on_sale'])[0]} a good deal right now compared to similar games?",
                 "Which tags have the highest average review scores?",
-                "What are the top 5 highest-rated RPGs under $20 from last year?"]
-    return {"mode": mode, "suggestions": random.sample(pool, min(count, len(pool)))}
+                "What are the top 5 highest-rated RPGs under $20 from last year?",
+                f"What are the most-reviewed {t3} games on Steam?",
+                f"Which {t2} games are discounted right now and still rated over 90%?",
+                "Which publishers have the highest average review scores?",
+                "How has the average price of new games changed since 2015?",
+                f"What's the best free-to-play {t1} game?",
+                "Which games have the most reviews on Steam?"]
+    picked = first + random.sample(pool, max(0, min(count - len(first), len(pool))))
+    return {"mode": mode, "suggestions": picked[:count]}
 
 
 # ---------------------------------------------------------------- Steam account
