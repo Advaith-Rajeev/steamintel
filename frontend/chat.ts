@@ -285,6 +285,10 @@ function showWelcome() {
 
 function switchMode(mode: Mode) {
   if (busy || (mode === currentMode() && !viewing && !live.session && !live.context)) return;
+  if (mode === 'recommend' && !account) {
+    openConnect(true);
+    return;
+  }
   void startNew(mode);
 }
 
@@ -333,13 +337,22 @@ function setMenu(open: boolean) {
   accountButton.setAttribute('aria-expanded', String(open));
   if (open) el('profile-link').focus();
 }
-function openConnect() {
+let recommendAfterLink = false;
+let dialogVisit = 0;
+function openConnect(forRecommendations = false) {
+  dialogVisit++;
+  recommendAfterLink = forRecommendations;
+  el('close-connect').textContent = forRecommendations ? 'Not now' : 'Cancel';
+  el<HTMLButtonElement>('connect-btn').disabled = false;
   el('account-error').textContent = '';
   connectDialog.showModal();
   profileInput.focus();
 }
 accountButton.onclick = () => account ? setMenu(accountMenu.hidden) : openConnect();
-el('close-connect').onclick = () => connectDialog.close();
+el('close-connect').onclick = () => {
+  connectDialog.close();
+  if (recommendAfterLink) void startNew('recommend');
+};
 connectDialog.addEventListener('click', e => { if (e.target === connectDialog) connectDialog.close(); });  // backdrop click
 document.addEventListener('click', e => {
   if (!accountMenu.hidden && !(e.target as Element).closest('.account-wrap')) setMenu(false);
@@ -350,20 +363,24 @@ document.addEventListener('keydown', e => {
 
 el('connect').onsubmit = async event => {
   event.preventDefault();
-  const value = profileInput.value.trim();
-  if (!value) return;
+  const visit = dialogVisit;
+  const value = profileInput.value;
+  if (!value.trim()) return;
   const button = el<HTMLButtonElement>('connect-btn');
   button.disabled = true;
   el('account-error').textContent = '';
   try {
-    setAccount(await connectSteam(value));
+    const linked = await connectSteam(value);
+    if (!connectDialog.open || visit !== dialogVisit) return;
+    setAccount(linked);
     profileInput.value = '';
     connectDialog.close();
+    if (recommendAfterLink) await startNew('recommend');
     setMenu(true);  // show the linked account (and the privacy note, if its game list is private)
   } catch (e) {
-    el('account-error').textContent = errorText(e);
+    if (connectDialog.open && visit === dialogVisit) el('account-error').textContent = errorText(e);
   } finally {
-    button.disabled = false;
+    if (visit === dialogVisit) button.disabled = false;
   }
 };
 el('unlink').onclick = () => { setAccount(null); accountButton.focus(); };
