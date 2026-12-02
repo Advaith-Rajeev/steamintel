@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SteamIntel · Game explorer</title></head>
+<body>
+<header><a class="brand" href="./"><span class="mark" aria-hidden="true">S</span> SteamIntel</a>
+<nav aria-label="Chat actions"><a href="https://store.steampowered.com/" target="_blank" rel="noopener noreferrer">Open Steam ↗</a><button id="reset" hidden>New chat</button></nav></header>
+<main>
+<div id="health" role="alert"></div>
+<section id="welcome"><small>STEAM CATALOG EXPLORER</small><h1>Hi, what would you like to know about games on Steam?</h1>
+<p>Compare games, explore rankings and price trends, or find games like your favorites.</p><small id="stats"></small></section>
+<section id="messages" aria-label="Conversation" aria-live="polite"></section>
+<p id="status" role="status"></p><p id="error" role="alert"></p>
+<form><label class="sr" for="prompt">Ask SteamIntel a question</label><input id="prompt" maxlength="2000" placeholder="Ask about a game, genre, or price…" autocomplete="off" required><button id="send" disabled>Send ↑</button></form>
+<div id="suggestions" aria-label="Suggested questions"></div>
+</main><script type="module" src="./chat.ts"></script></body></html>
