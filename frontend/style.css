@@ -1,0 +1,13 @@
+:root{color-scheme:dark;font:16px/1.55 system-ui,sans-serif;background:#101923;color:#eff5f7}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 15%,#1b303d,transparent 65%)}
+[hidden]{display:none!important}header{padding:16px clamp(16px,5vw,72px);border-bottom:1px solid #31424c;display:flex;justify-content:space-between;align-items:center}
+a{color:#9fead7}header a{text-decoration:none}.brand{font-size:1.2rem;font-weight:750;color:#fff}.mark{background:#9ce9cf;color:#112621;padding:2px 9px;border-radius:8px;margin-right:4px}
+nav{display:flex;align-items:center;gap:14px}main{width:min(760px,calc(100% - 32px));margin:0 auto;padding-bottom:60px}
+#welcome{text-align:center;margin:clamp(50px,12vh,130px) auto 30px}small{color:#99dac9;letter-spacing:.08em;font-weight:700}h1{font-size:clamp(2rem,5vw,3.4rem);line-height:1.1;letter-spacing:-.05em;margin:14px auto;max-width:680px}
+#welcome p,#stats,#status{color:#b1c2cb}#stats{letter-spacing:0}
+button,input{font:inherit}button{border:1px solid #415560;border-radius:10px;background:#20323f;color:inherit;padding:8px 13px;cursor:pointer}button:disabled{opacity:.52;cursor:default}button:hover:enabled{border-color:#9ce9cf}
+form{display:flex;gap:8px;padding:8px;border:1px solid #647e86;border-radius:16px;background:#1b2a35}input{min-width:0;flex:1;background:transparent;color:inherit;border:none;padding:8px}#send{background:#a7f0da;color:#11251f;font-weight:700}
+#suggestions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px}#suggestions button{text-align:left}article{margin:24px 0;overflow-wrap:anywhere}article>small{display:block;margin-bottom:6px}article:has(.markdown){border-top:1px solid #354650;padding-top:18px}
+.markdown{overflow-x:auto}table{border-collapse:collapse}th,td{border:1px solid #415560;padding:6px 12px;text-align:left}pre{white-space:pre-wrap;background:#0c141a;padding:12px}summary{cursor:pointer;color:#9ce9cf}
+#error,#health{color:#ffbba8}#health:not(:empty){margin-top:16px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+:focus-visible{outline:2px solid #9ce9cf;outline-offset:2px}@media(max-width:600px){#suggestions{grid-template-columns:1fr}nav{gap:8px}header{font-size:.85rem}}
