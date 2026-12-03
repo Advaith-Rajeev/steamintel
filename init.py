@@ -230,7 +230,9 @@ def setup_wizard():
 
     # 3. PostgreSQL: find a working login, then make sure the steamintel database exists
     url = os.getenv("DATABASE_URL", "")
-    for attempt in range(2):
+    # only test a URL that's actually set: an empty one makes psycopg2 log in with defaults (your
+    # Windows/Mac user name), which can succeed here and then leave DATABASE_URL unset for --restore
+    for attempt in range(2 if url else 0):
         try:
             psycopg2.connect(url, connect_timeout=5).close()
             print("  Database: connected.")
@@ -248,11 +250,13 @@ def setup_wizard():
             except (OSError, subprocess.SubprocessError):
                 break
     if not interactive:
-        print("  Database: can't connect with DATABASE_URL in .env. Fix it, or run this in a terminal to be asked.")
+        print("  Database: " + ("can't connect with DATABASE_URL in .env." if url else "no DATABASE_URL in .env.")
+              + " Fix it, or run this in a terminal to be asked.")
         return 1
 
     print("  Now the PostgreSQL login (what you chose when installing PostgreSQL). Press Enter to keep a default.")
-    default_user = "postgres"
+    # Windows installers make a "postgres" user; Homebrew on a Mac uses your Mac user name
+    default_user = "postgres" if sys.platform == "win32" else getpass.getuser()
     for attempt in range(3):
         user = _ask("PostgreSQL user", default_user)
         password = getpass.getpass("  Password (blank if none; typing is hidden): ")
@@ -267,6 +271,9 @@ def setup_wizard():
         except psycopg2.Error as exc:
             print(f"  Couldn't log in: {_connect_message(exc)}")
             default_user = user
+            if "role" in str(exc) and "does not exist" in str(exc) and user != getpass.getuser():
+                default_user = getpass.getuser()  # a PostgreSQL set up by hand usually uses your own user name
+                print(f"  Try your own user name, {default_user}.")
     else:
         print("  Giving up for now. Run `python init.py --setup-only` again once PostgreSQL is running.")
         return 1
