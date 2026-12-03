@@ -1,0 +1,3 @@
+node_modules/
+# dist/ is committed on purpose: python start.py serves it, so running the app needs no Node.js
+.env*

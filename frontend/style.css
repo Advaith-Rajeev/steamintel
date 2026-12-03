@@ -1,0 +1,144 @@
+﻿:root{color-scheme:dark;font:16px/1.55 system-ui,sans-serif;background:#101923;color:#eff5f7;
+  --accent:#9ce9cf;--line:#31424c;--panel:#1b2a35;--muted:#b1c2cb;--ease:cubic-bezier(.2,.8,.2,1)}
+*{box-sizing:border-box}
+/* two page backgrounds, blue (catalog) and green (recommendations), cross-faded by body.recs */
+body{margin:0;min-height:100vh;position:relative}
+body::before,body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none}
+body::before{background:radial-gradient(ellipse at 50% 15%,#1b303d,#101923 65%)}
+body::after{background:radial-gradient(ellipse at 50% 15%,#173a2a,#0c1812 65%);opacity:0;transition:opacity .35s var(--ease)}
+body.recs::after{opacity:1}
+body.recs{--accent:#7fdca9;--line:#2b4a3a;--panel:#16281f}
+[hidden]{display:none!important}
+a{color:#9fead7}
+button,input{font:inherit}
+button{border:1px solid #415560;border-radius:2px;background:#20323f;color:inherit;padding:6px 12px;cursor:pointer;transition:border-color .12s,background .12s}
+button:disabled{opacity:.52;cursor:default}button:hover:enabled{border-color:var(--accent)}
+.primary{background:#a7f0da;color:#11251f;font-weight:700;border-color:#a7f0da}
+.icon{width:16px;height:16px;flex:none;display:block}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* header: brand on the left, page tabs centred on the header line, account and Open Steam on the right */
+@property --sidebar-w{syntax:"<length>";inherits:true;initial-value:250px}
+body{--sidebar-w:250px;transition:--sidebar-w .2s var(--ease)}
+body.sidebar-collapsed{--sidebar-w:0px}
+/* the page tabs are centred over the chat column (right of the sidebar), like the page below them */
+header{position:relative;display:flex;align-items:flex-end;min-height:84px;border-bottom:1px solid var(--line);transition:border-color .35s}
+.header-left{position:absolute;left:clamp(16px,3vw,32px);top:22px;display:flex;align-items:center;gap:10px}
+header a{text-decoration:none}.brand{font-size:1.2rem;font-weight:750;color:#fff}
+.mark{background:var(--accent);color:#112621;padding:1px 8px;border-radius:2px;margin-right:4px;transition:background .35s}
+.mode-tabs{display:flex;align-items:flex-end;justify-content:center;flex:1;margin:0 0 -1px var(--sidebar-w)}
+.mode-tab{border:1px solid transparent;border-bottom:none;border-radius:0;background:transparent;color:#eff5f7;
+  font-size:.82rem;padding:7px 14px;opacity:.5;letter-spacing:.02em;
+  transition:font-size .2s var(--ease),padding .2s var(--ease),opacity .2s,background .2s,border-color .2s}
+.mode-tab:hover:enabled{opacity:.8;border-color:transparent}
+.mode-tab[aria-selected=true]{font-size:1rem;font-weight:650;padding:10px 22px;opacity:1;background:#1d2f3b;border-color:var(--line);box-shadow:inset 0 2px 0 #66c0f4}
+#tab-recommend[aria-selected=true]{background:#183324;box-shadow:inset 0 2px 0 #5fd49c}
+.header-right{position:absolute;right:clamp(16px,3vw,32px);top:10px;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+#open-steam{display:inline-flex;align-items:center;gap:6px;font-size:.8rem;padding:3px 9px;background:transparent;border-color:transparent;color:var(--muted)}
+#open-steam:hover{color:#fff;border-color:#415560}
+
+/* account dropdown */
+.account-wrap{position:relative}
+#account{display:inline-flex;align-items:center;gap:8px;max-width:240px;padding:4px 10px}
+#account-label{display:inline-flex;align-items:center;gap:7px;min-width:0}#account-label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#account img{width:22px;height:22px;border-radius:2px}
+.caret{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;transition:transform .15s var(--ease)}
+#account[aria-expanded=true] .caret{transform:rotate(180deg)}
+#account-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:20;width:300px;padding:12px;background:#16222c;border:1px solid #415560;border-radius:2px;
+  box-shadow:0 8px 24px #0008;animation:drop .14s var(--ease)}
+@keyframes drop{from{opacity:0;transform:translateY(-4px)}}
+#account-menu p{margin:0 0 10px;color:var(--muted);font-size:.88rem}#account-menu small{display:block;color:#8fa3ad;font-size:.78rem;margin-top:8px;font-weight:400;letter-spacing:0}
+#profile-link{display:flex;align-items:center;gap:8px;padding:7px 8px;color:#eff5f7;border-radius:2px}#profile-link:hover{background:#20323f}
+#account-linked #unlink{margin-top:10px;width:100%}
+#connect{display:flex;gap:6px}#connect input{flex:1;min-width:0;color:inherit;border:1px solid #415560;border-radius:2px;background:#0f1820;padding:6px 8px}
+#account-error{color:#ffbba8;margin:6px 0 0}
+#account:not(.linked) .caret{display:none}
+#connect-dialog{background:#16222c;color:inherit;border:1px solid #415560;border-radius:2px;padding:22px;width:min(480px,calc(100% - 32px));box-shadow:0 12px 40px #000a}
+#connect-dialog[open]{animation:pop .16s var(--ease)}@keyframes pop{from{opacity:0;transform:translateY(6px)}}
+#connect-dialog::backdrop{background:#000a}
+#connect-dialog h2{margin:0 0 8px;font-size:1.2rem}#connect-dialog p{color:var(--muted);font-size:.92rem;margin:0 0 14px}
+#connect-dialog code{font-size:.82rem;color:#d7e3e8;background:#0f1820;padding:1px 4px;overflow-wrap:anywhere}
+#connect-dialog small{display:block;color:#8fa3ad;font-size:.78rem;margin-top:8px;font-weight:400;letter-spacing:0}
+.dialog-actions{display:flex;justify-content:flex-end;margin-top:12px}
+
+/* layout and sidebar */
+.layout{display:grid;grid-template-columns:var(--sidebar-w) minmax(0,1fr);align-items:start}
+#sidebar{position:sticky;top:0;max-height:100vh;min-height:calc(100vh - 85px);overflow-y:auto;overflow-x:hidden;padding:16px 0;border-right:1px solid var(--line);transition:border-color .35s}
+#sidebar>*{width:234px;margin-left:8px!important;margin-right:8px!important}  /* fixed width, so hiding clips instead of re-wrapping */
+body.sidebar-collapsed #sidebar{visibility:hidden;border-right-color:transparent;transition:visibility 0s .2s,border-color .2s}
+/* the show/hide handle, halfway down the sidebar's edge */
+#sidebar-handle{position:fixed;z-index:10;top:50%;left:var(--sidebar-w);transform:translateY(-50%);width:16px;height:56px;padding:0;
+  border-left:none;border-radius:0 2px 2px 0;background:#1b2a35;color:var(--muted);font-size:1rem;line-height:1}
+#sidebar-handle span{display:inline-block;transition:transform .2s var(--ease)}
+body.sidebar-collapsed #sidebar-handle span{transform:rotate(180deg)}
+#sidebar-handle:hover{color:#fff}
+#sidebar h2{font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:4px 10px 10px}
+#sidebar>small,#no-chats{display:block;color:#8fa3ad;font-size:.8rem;margin:14px 10px;font-weight:400;letter-spacing:0}
+#chat-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:1px}#chat-list li{display:flex}
+.chat-link{flex:1;min-width:0;text-align:left;background:transparent;border-color:transparent;padding:6px 10px}
+.chat-link span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.92rem}.chat-link small{color:#8fa3ad;font-size:.74rem;font-weight:400;letter-spacing:0}
+.chat-link[aria-current]{background:#ffffff0d;border-left:2px solid var(--accent)}
+.delete{background:transparent;border-color:transparent;color:#8fa3ad;padding:4px 9px}.delete:hover:enabled{color:#ffbba8}
+#chats-toggle{display:none}
+main{width:min(760px,calc(100% - 32px));margin:0 auto;padding-bottom:60px}
+
+/* welcome */
+#welcome{text-align:center;margin:clamp(44px,10vh,110px) auto 28px}
+#welcome small{display:inline-block}
+small{color:var(--accent);letter-spacing:.08em;font-weight:700;transition:color .35s}
+/* the page name (STEAM CATALOG EXPLORER / GET RECOMMENDATIONS) leads; the greeting under it is quieter */
+#welcome-kicker{font-size:clamp(1.5rem,3.4vw,2.3rem);font-weight:800;letter-spacing:.1em;line-height:1.15}
+h1{font-size:clamp(1.25rem,2.6vw,1.7rem);font-weight:450;color:#c3d1d8;line-height:1.3;letter-spacing:-.01em;margin:10px auto 8px;max-width:640px}
+#welcome p,#stats,#status{color:var(--muted)}#stats{letter-spacing:0;display:block!important;margin-top:6px}
+#welcome-text{margin-bottom:6px}
+.text-link{background:none;border:none;padding:0;color:var(--accent);text-decoration:underline;text-underline-offset:3px;font-size:.92rem}
+
+/* prompt box (the one rounded element) */
+#quick{margin-bottom:6px}
+#library-prompt{font-size:.78rem;padding:4px 10px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;background:#18513a;border-color:#2f7d58;color:#e6fff1}
+#library-prompt:hover:enabled{border-color:#7fdca9}
+form#ask{display:flex;gap:8px;padding:8px;border:1px solid #647e86;border-radius:16px;background:var(--panel);transition:background .35s}
+form#ask input{min-width:0;flex:1;background:transparent;color:inherit;border:none;padding:8px}
+#send{background:#a7f0da;color:#11251f;font-weight:700;border-radius:10px;border:none}
+
+/* suggested prompts: a wheel of flat, readable prompts on a curved path (wheel.ts) */
+#suggestions{margin-top:12px}
+#wheel{position:relative;height:200px;overflow:hidden;cursor:grab;user-select:none;touch-action:pan-x;
+  -webkit-mask-image:linear-gradient(transparent,#000 22%,#000 78%,transparent);mask-image:linear-gradient(transparent,#000 22%,#000 78%,transparent)}
+#wheel.dragging{cursor:grabbing}#wheel.busy{opacity:.45;cursor:default}#wheel:focus-visible{outline:none;background:#ffffff06}
+.wheel-item{position:absolute;left:0;right:0;top:50%;height:36px;margin-top:-18px;display:flex;align-items:center;padding:0 80px 0 16px;
+  font-size:.88rem;color:#eef6f8;cursor:pointer;transform-origin:left center;will-change:transform}
+.wheel-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:transform .16s var(--ease),color .12s}
+.wheel-item.selected{background:linear-gradient(90deg,#ffffff12,transparent 85%)}
+.wheel-item.selected .wheel-label{transform:translateX(8px);color:#fff;font-weight:600}
+.wheel-item.selected::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent)}
+.wheel-item.selected::after{content:"\21B5  send";position:absolute;right:16px;font-size:.72rem;letter-spacing:.04em;color:var(--accent)}
+#wheel:not(.busy) .wheel-item:hover .wheel-label{transform:translateX(20px);color:#fff}
+
+/* conversation */
+article{margin:24px 0;overflow-wrap:anywhere}article>small{display:block;margin-bottom:6px}
+article:has(.markdown){border-top:1px solid #354650;padding-top:18px}
+.user-text{margin:0;white-space:pre-wrap}
+.markdown{overflow-x:auto}table{border-collapse:collapse}th,td{border:1px solid #415560;padding:6px 12px;text-align:left}
+pre{white-space:pre-wrap;background:#0c141a;padding:12px}summary{cursor:pointer;color:var(--accent)}
+/* links in answers (mostly Steam store pages): purple so they stand out as clickable */
+.markdown a{color:#d2b8ff;background:#8b5cf61f;border-bottom:1px solid #b794f680;padding:0 3px;font-weight:600;text-decoration:none;transition:background .12s,color .12s}
+.markdown a::after{content:"\2197";font-size:.75em;margin-left:2px;opacity:.8}
+.markdown a:hover{background:#8b5cf645;color:#efe5ff}
+#viewing{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-top:28px;padding:12px 14px;border:1px solid #415560;border-radius:2px;background:var(--panel)}#viewing strong{display:block}
+.notice{color:#ffd99a;font-size:.9rem;border-left:3px solid #ffd99a;padding-left:10px;margin:24px 0 0}
+#error,#health{color:#ffbba8}#health:not(:empty){margin-top:16px}
+
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+@media(max-width:900px){
+  .layout{grid-template-columns:minmax(0,1fr)}#chats-toggle{display:inline-block}
+  #sidebar{display:none;position:static;max-height:none;min-height:0;border:none}
+  body.sidebar-open #sidebar{display:block}body.sidebar-open main{display:none}
+  body,body.sidebar-collapsed{--sidebar-w:0px}#sidebar-handle{display:none}#sidebar>*{width:auto}
+  body.sidebar-collapsed #sidebar{visibility:visible}
+  header{display:grid;grid-template-columns:1fr auto;grid-template-areas:"left right" "tabs tabs";gap:10px;padding:12px 16px 0;min-height:0}
+  .header-left,.header-right{position:static}.header-left{grid-area:left}.header-right{grid-area:right}
+  .mode-tabs{grid-area:tabs;margin-left:0}
+}
+@media(max-width:600px){.wheel-item{padding-right:16px}.wheel-item.selected::after{content:none}.mode-tab[aria-selected=true]{padding:9px 14px;font-size:.92rem}.mode-tab{padding:6px 10px}}

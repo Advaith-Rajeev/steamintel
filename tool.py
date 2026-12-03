@@ -73,6 +73,12 @@ phrase or two, give the overall score, say the excerpts are a sample from up to 
 link all_reviews_url for the latest reviews. Never make up review content.
 Answer what Steam's own store search can't: comparisons, rankings, averages, trends and analysis
 across the catalog. Don't invent games or numbers: everything you state should come from a tool result.
+Formatting the answer (it's shown as Markdown):
+- Link every game you name to its store page: [Game Name](https://store.steampowered.com/app/<app_id>).
+  Select app_id in your queries so you can.
+- If a game's name isn't in English, add an English translation in parentheses right after the link,
+  e.g. [<original name>](<store link>) (<English translation>). Skip this for names already in English.
+- Don't mention developers or publishers unless the user asks about them.
 Write only SELECT queries. Answer concisely and show the numbers you used."""
 
 

@@ -28,6 +28,10 @@ uvicorn api:app --reload --port 8000
 - `mode`: `"chat"` for the main chat, `"recommend"` for the "Give me recommendations" chat. It's fixed when
   a chat starts.
 - `steam_id`: the linked account's ID, if the user linked one (see below). Without it, no Steam library is used.
+- `context` (optional, new chats only): earlier turns to carry over, e.g. from a saved chat's "Continue in a
+  new chat" button. A list of up to 16 `{"role": "user" | "assistant", "text": "..."}` (4,000 characters
+  each), oldest first. The AI gets them as background for the new chat. Ignored when `session_id` continues
+  an existing chat.
 
 Returns:
 ```json
@@ -48,7 +52,7 @@ Returns example prompts for the start of a chat, built from real tags and games 
 `{"mode": "chat", "suggestions": ["Which Survival games released in 2025 have the best reviews?", ...]}`.
 - `mode=recommend` gives recommendation prompts. With `linked=true`, these include library-based ones
   like "What should I play next, based on my Steam library?".
-- Each call picks a different set.
+- Each call picks a different set. `count` is 1-12 (default 4).
 
 ## Steam account
 

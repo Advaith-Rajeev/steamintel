@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SteamIntel · Game explorer</title>
+<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101923">
+<link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/icon-192.png">  <script type="module" crossorigin src="/assets/index-CixmXGOS.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-CaVU0Oit.css">
+</head>
+<body>
+<header>
+  <div class="header-left">
+    <a class="brand" href="./"><span class="mark" aria-hidden="true">S</span> SteamIntel</a>
+    <button id="chats-toggle" aria-controls="sidebar" aria-expanded="false">Chats</button>
+    <button id="reset" hidden>New chat</button>
+  </div>
+  <div class="mode-tabs" role="tablist" aria-label="Page">
+    <button class="mode-tab" id="tab-chat" role="tab" aria-selected="true">Steam Catalog Explorer</button>
+    <button class="mode-tab" id="tab-recommend" role="tab" aria-selected="false">Get Recommendations</button>
+  </div>
+  <div class="header-right">
+    <div class="account-wrap">
+      <button id="account" aria-expanded="false" aria-controls="account-menu"><span id="account-label">Connect Steam</span><span class="caret" aria-hidden="true"></span></button>
+      <div id="account-menu" hidden>
+        <div id="account-linked" hidden>
+          <a id="profile-link" target="_blank" rel="noopener noreferrer"><img class="icon" src="/steam-logo.png" alt=""><span id="profile-link-text">Open profile</span></a>
+          <small id="account-games"></small>
+          <p id="account-message" class="notice" hidden></p>
+          <button id="unlink">Disconnect</button>
+        </div>
+      </div>
+    </div>
+    <button id="open-steam" title="Opens the Steam app if it's installed"><img class="icon" src="/steam-logo.png" alt="">Open Steam <span aria-hidden="true">↗</span></button>
+  </div>
+</header>
+<div class="layout">
+<button id="sidebar-handle" aria-controls="sidebar" aria-expanded="true" aria-label="Hide chat history" title="Hide chat history"><span aria-hidden="true">‹</span></button>
+<aside id="sidebar" aria-label="Saved chats"><h2>Saved chats</h2><p id="no-chats">Your chats are saved here after the first answer.</p><ul id="chat-list"></ul><small>Saved in this browser only. Saved chats are read-only.</small></aside>
+<main>
+<div id="health" role="alert"></div>
+<p id="steam-fallback" class="notice" role="status" hidden>The Steam app didn't open. It may not be installed on this computer. <a href="https://store.steampowered.com/" target="_blank" rel="noopener noreferrer">Open the Steam website ↗</a></p>
+<section id="welcome"><small id="welcome-kicker">STEAM CATALOG EXPLORER</small><h1 id="welcome-title">Hi, what would you like to know about games on Steam?</h1>
+<p id="welcome-text">Compare games, explore rankings and price trends, or find games like your favorites.</p><small id="stats"></small></section>
+<div id="viewing" hidden><div><small>SAVED CHAT · READ-ONLY</small><strong id="viewing-title"></strong></div><button id="continue" class="primary">Continue in a new chat</button></div>
+<section id="messages" aria-label="Conversation" aria-live="polite"></section>
+<p id="status" role="status"></p><p id="error" role="alert"></p>
+<div id="quick" hidden><button id="library-prompt">What should I play next, based on my Steam library?</button></div>
+<form id="ask"><label class="sr" for="prompt">Ask SteamIntel a question</label><input id="prompt" maxlength="2000" placeholder="Ask about a game, genre, or price…" autocomplete="off" required><button id="send" disabled>Send ↑</button></form>
+<div id="suggestions" aria-label="Suggested questions"><div id="wheel" aria-label="Suggested questions: scroll or use the arrow keys, then press Enter"></div></div>
+</main>
+</div>
+<dialog id="connect-dialog" aria-labelledby="connect-heading">
+  <h2 id="connect-heading">Would you like to link your Steam account?</h2>
+  <p>Paste your Steam profile link (e.g. <code>https://steamcommunity.com/profiles/yoursteamID/</code>) or 17-digit SteamID64 to get picks based on your library. Linking is optional. You can also describe what you like instead.</p>
+  <form id="connect"><label class="sr" for="profile">Steam profile link or SteamID64</label><input id="profile" maxlength="300" placeholder="Profile link or SteamID64" autocomplete="off"><button id="connect-btn" class="primary">Link account</button></form>
+  <small>In Steam: click your name, then Profile, and copy the page address.</small>
+  <p id="account-error" role="alert"></p>
+  <div class="dialog-actions"><button id="close-connect">Cancel</button></div>
+</dialog></body></html>

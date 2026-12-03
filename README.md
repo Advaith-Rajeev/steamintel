@@ -51,29 +51,28 @@ The CSVs are a September 2025 snapshot. `updater.py` then adds what the CSVs lac
 ### 1. Prerequisites
 
 - Python 3.10+
-- PostgreSQL 14+, with a **UTF8** database (non-English game names fail otherwise):
-  ```bash
-  createdb -E UTF8 -T template0 --locale=C steamintel
-  ```
-- A Gemini API key from Google AI Studio
-- A Steam Web API key (https://steamcommunity.com/dev/apikey), so users can link their Steam account for recommendations. Without it, chat still works; account linking doesn't.
+- PostgreSQL 14+ (from postgresql.org; remember the password you pick during install)
+- A Gemini API key from Google AI Studio (free), unless you were given a `.env` with one
+- A Steam Web API key (https://steamcommunity.com/dev/apikey) if users should be able to link their Steam account. Without it, chat still works; account linking doesn't.
+- Chrome or Edge, to open SteamIntel in its own app window (any browser works in a tab)
+- Node.js 22.12+ **only if you change the frontend**: the built app is already in `frontend/dist`
 
 ### 2. Install and configure
 
 ```bash
-python init.py --setup-only     # creates .venv, installs requirements.txt, copies .env.example to .env
+python init.py --setup-only
 ```
 
-Fill in `.env` (**never commit it**; it's git-ignored):
+This creates `.venv`, installs `requirements.txt`, and runs a short **setup wizard**. It asks only for what `.env`
+doesn't already have, tests each answer, and saves it:
 
-```
-GEMINI_API_KEY=                 # required
-DATABASE_URL=postgresql://postgres@localhost:5432/steamintel
-STEAM_API_KEY=                  # for linking Steam accounts, see above
-STEAM_ID=                       # optional: your SteamID64, only used by the terminal chat (python tool.py)
-GEMINI_MODEL=gemini-3.5-flash-lite
-PGDATA=                         # optional, for the nightly updater to start Postgres itself
-```
+- the Gemini key, and optionally the Steam key (each checked with a quick call);
+- your PostgreSQL login (user, password, host, port). It then creates the `steamintel` database (UTF8) if it
+  doesn't exist, and notes Postgres's data folder (`PGDATA`) so `start.py` can start the server for you.
+
+**Given a filled-in `.env`?** Put it in the project folder first; the wizard then just confirms everything works.
+`.env` is git-ignored: **never commit it**, it holds your keys. Run the wizard again any time with
+`python init.py --setup-only`; to change an answer, delete that line from `.env` first.
 
 ### 3. Get the database
 
@@ -117,9 +116,23 @@ The task starts at 3:00 AM, but only once the PC has been idle for 10 minutes. I
 ### 5. Run it
 
 ```bash
-uvicorn api:app --reload --port 8000    # web API for the frontend; docs at http://localhost:8000/docs
-python tool.py                          # or: chat in the terminal
+python start.py
 ```
+
+That's the whole app in one command: it starts PostgreSQL if it isn't running (set `PGDATA` in `.env` to its data
+folder), starts the API, and opens SteamIntel at http://localhost:8000 in its own app window (Edge or Chrome,
+no tabs or address bar). Ctrl+C stops it, and stops PostgreSQL again if `start.py` started it.
+
+- `python start.py --browser` opens it in a normal browser tab; `--no-open` only runs the server; `--port 8001` picks another port.
+- **Install it like an app:** in the window's `⋯` menu (Edge) or the install icon in the address bar (Chrome),
+  choose **Install SteamIntel**. It then gets its own Start-menu and taskbar icon. It still needs `python start.py`
+  running, since that's the server it talks to.
+- API docs: http://localhost:8000/docs. Chat in the terminal instead: `python tool.py`.
+- **Account linking** ("Connect Steam") needs `STEAM_API_KEY` in `.env`; without it the rest of the app works.
+
+**Working on the frontend:** run the API with `uvicorn api:app --reload --port 8000` and, in a second terminal,
+`cd frontend`, `npm ci`, `npm run dev`, then open http://localhost:5173 (it reloads as you edit). `start.py` rebuilds
+`frontend/dist` on its own when Node is installed and the sources changed; commit the rebuilt `dist` with your change.
 
 ### Demo queries
 
